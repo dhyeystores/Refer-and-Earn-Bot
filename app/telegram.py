@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class TelegramClient:
@@ -24,11 +27,17 @@ class TelegramClient:
             resp = await self._external_client.post(
                 f"{self.base_url}/{method}", json=clean_payload
             )
-            return resp.json()
+            data = resp.json()
+        else:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    f"{self.base_url}/{method}", json=clean_payload
+                )
+                data = resp.json()
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(f"{self.base_url}/{method}", json=clean_payload)
-            return resp.json()
+        if not data.get("ok"):
+            logger.warning("Telegram API %s failed: %s", method, data.get("description"))
+        return data
 
     async def send_message(
         self,

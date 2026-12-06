@@ -87,8 +87,8 @@ def _sanitize_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _get_base_url(request: Request) -> str:
-    forwarded_host = request.headers.get("x-forwarded-host")
-    forwarded_proto = request.headers.get("x-forwarded-proto", "https")
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip()
     if forwarded_host:
         return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
     return str(request.base_url).rstrip("/")
@@ -304,8 +304,20 @@ async def admin_overview(
         wh = await tg.get_webhook_info()
         if wh.get("ok"):
             webhook_info = wh.get("result") or {}
-    except Exception:
-        webhook_info = {}
+        else:
+            webhook_info = {"error": wh.get("description") or "Failed to get webhook info"}
+    except Exception as exc:
+        webhook_info = {"error": str(exc)}
+
+    bot_info: dict[str, Any] = {}
+    try:
+        me = await tg.get_me()
+        if me.get("ok"):
+            bot_info = me.get("result") or {}
+        else:
+            bot_info = {"error": me.get("description") or "Invalid BOT_TOKEN"}
+    except Exception as exc:
+        bot_info = {"error": str(exc)}
 
     return {
         "stats": stats,
@@ -313,6 +325,7 @@ async def admin_overview(
         "owner_id": settings.owner_id,
         "admins": admins,
         "webhook": webhook_info,
+        "bot": bot_info,
     }
 
 
@@ -600,3 +613,19 @@ async def admin_sync_webhook(
         secret_token=settings.webhook_secret or None,
     )
     return {"ok": bool(res.get("ok")), "webhook_url": webhook_url, "telegram_response": res}
+
+
+@router.post("/api/admin/test-bot")
+async def admin_test_bot(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Send a test message to OWNER_ID to verify BOT_TOKEN and Telegram connectivity."""
+    if not settings.owner_id:
+        return {"ok": False, "detail": "OWNER_ID is not set in Vercel environment variables."}
+    res = await tg.send_message(
+        settings.owner_id,
+        "✅ Bot test from Web Admin Panel succeeded!",
+    )
+    return {"ok": bool(res.get("ok")), "telegram_response": res}

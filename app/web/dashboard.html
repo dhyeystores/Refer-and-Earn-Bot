@@ -262,6 +262,7 @@
         <h1 id="pageTitle">Overview</h1>
         <div class="row">
           <button class="btn btn-ghost btn-sm" onclick="loadAll()">🔄 Refresh</button>
+          <button class="btn btn-ghost btn-sm" onclick="testBot()">🧪 Test Bot</button>
           <button class="btn btn-sm" onclick="syncWebhook()">🔗 Sync Webhook</button>
         </div>
       </div>
@@ -534,7 +535,7 @@
         const data = await api("/api/admin/overview");
         currentConfig = data.config;
         document.getElementById("sidebarBotName").textContent = currentConfig.bot_name || "Refer & Earn Bot";
-        renderOverview(data.stats, data.webhook);
+        renderOverview(data.stats, data.webhook, data.bot);
         populateSettingsForm(currentConfig);
         renderVideoConfig(currentConfig);
       } catch (err) {
@@ -542,7 +543,7 @@
       }
     }
 
-    function renderOverview(s, wh) {
+    function renderOverview(s, wh, bot) {
       const coin = esc(currentConfig.coin_name || "YEY");
       const cards = [
         ["Total Users", s.total_users],
@@ -560,12 +561,20 @@
         </div>
       `).join("");
 
-      const whUrl = wh && wh.url ? wh.url : "Not configured";
+      const botStatus = bot && bot.username
+        ? `<span class="badge badge-ok">@${esc(bot.username)}</span>`
+        : `<span class="badge badge-err">${esc((bot && bot.error) || "BOT_TOKEN invalid or missing")}</span>`;
+      const whUrl = wh && wh.url ? wh.url : (wh && wh.error ? `Error: ${wh.error}` : "Not configured");
       const pendingUpdates = wh && typeof wh.pending_update_count === "number" ? wh.pending_update_count : 0;
+      const lastErr = wh && wh.last_error_message
+        ? `<div style="margin-top:4px"><span class="badge badge-err">Last Webhook Error:</span> ${esc(wh.last_error_message)}</div>`
+        : "";
       document.getElementById("webhookStatus").innerHTML = `
+        <div><b>Bot Token Status:</b> ${botStatus}</div>
         <div><b>Webhook URL:</b> <code>${esc(whUrl)}</code></div>
         <div><b>Pending Telegram Updates:</b> ${pendingUpdates}</div>
         <div><b>Maintenance Mode:</b> ${currentConfig.maintenance_mode ? '<span class="badge badge-warn">ENABLED</span>' : '<span class="badge badge-ok">OFF</span>'}</div>
+        ${lastErr}
       `;
     }
 
@@ -834,8 +843,19 @@
     async function syncWebhook() {
       try {
         const res = await api("/api/admin/webhook/sync", { method: "POST" });
-        showToast(res.ok ? `Webhook synced: ${res.webhook_url}` : "Webhook sync failed");
+        const desc = res.telegram_response && res.telegram_response.description ? ` (${res.telegram_response.description})` : "";
+        showToast(res.ok ? `Webhook synced: ${res.webhook_url}` : `Webhook sync failed${desc}`);
         await loadAll();
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
+    async function testBot() {
+      try {
+        const res = await api("/api/admin/test-bot", { method: "POST" });
+        const desc = res.telegram_response && res.telegram_response.description ? ` (${res.telegram_response.description})` : (res.detail || "");
+        showToast(res.ok ? "Test message sent to your Telegram!" : `Test failed: ${desc}`);
       } catch (err) {
         showToast("Error: " + err.message);
       }

@@ -24,8 +24,8 @@ app.include_router(web_admin_router)
 
 
 def _extract_base_url(request: Request) -> str:
-    forwarded_host = request.headers.get("x-forwarded-host")
-    forwarded_proto = request.headers.get("x-forwarded-proto", "https")
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip()
     if forwarded_host:
         return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
     return str(request.base_url).rstrip("/")
