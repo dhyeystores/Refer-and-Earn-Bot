@@ -2,8 +2,44 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "source": "/((?!api/index).*)",
-      "destination": "/api/index.py?__path=/$1"
+      "source": "/",
+      "destination": "/api/index.py?__path=/"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/index.py?__path=/admin"
+    },
+    {
+      "source": "/webhook",
+      "destination": "/api/index.py?__path=/webhook"
+    },
+    {
+      "source": "/docs",
+      "destination": "/api/index.py?__path=/docs"
+    },
+    {
+      "source": "/openapi.json",
+      "destination": "/api/index.py?__path=/openapi.json"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/index.py?__path=/api/health"
+    },
+    {
+      "source": "/api/webhook",
+      "destination": "/api/index.py?__path=/api/webhook"
+    },
+    {
+      "source": "/api/setup-webhook",
+      "destination": "/api/index.py?__path=/api/setup-webhook"
+    },
+    {
+      "source": "/api/cron/:path*",
+      "destination": "/api/index.py?__path=/api/cron/:path*"
+    },
+    {
+      "source": "/api/admin/:path*",
+      "destination": "/api/index.py?__path=/api/admin/:path*"
     }
   ]
 }

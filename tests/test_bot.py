@@ -629,6 +629,10 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(res_admin.status_code, 200)
         self.assertIn("Admin Panel", res_admin.text)
 
+        res_status = wrapped_client.get("/api/index.py?__path=/api/admin/auth/status")
+        self.assertEqual(res_status.status_code, 200)
+        self.assertIn("authenticated", res_status.json())
+
 
 if __name__ == "__main__":
     unittest.main()
