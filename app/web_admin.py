@@ -1,0 +1,602 @@
+"""Web Admin Dashboard API routes and session authentication."""
+
+from __future__ import annotations
+
+import hmac
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from app.auth import (
+    create_session_token,
+    hash_password,
+    verify_magic_login_token,
+    verify_password,
+    verify_session_token,
+)
+from app.config import Settings, get_settings
+from app.db import BotDatabase, get_mongo_database
+from app.handlers.common import escape_html, format_inr, format_num
+from app.telegram import TelegramClient
+
+router = APIRouter()
+
+DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "web" / "dashboard.html"
+SESSION_COOKIE_NAME = "admin_session"
+
+EDITABLE_CONFIG_KEYS = {
+    "bot_name",
+    "bot_username",
+    "coin_name",
+    "currency_symbol",
+    "coin_to_inr_rate",
+    "bonus",
+    "bonus_cooldown_hours",
+    "ref_bonus",
+    "min_withdraw",
+    "daily_bonus_enabled",
+    "withdrawals_enabled",
+    "video_rewards_enabled",
+    "video_delete_seconds",
+    "protect_video_content",
+    "video_links",
+    "welcome_message",
+    "menu_message",
+    "share_text",
+    "required_channel",
+    "powered_by_text",
+    "powered_by_url",
+    "maintenance_mode",
+    "maintenance_message",
+    "notify_owner_new_user",
+    "notify_owner_withdrawal",
+    "notify_owner_errors",
+    "error_sticker_id",
+}
+
+
+def get_db(settings: Settings = Depends(get_settings)) -> BotDatabase:
+    """Provide the MongoDB Atlas repository."""
+    return BotDatabase(get_mongo_database(settings), settings)
+
+
+def get_tg_client(settings: Settings = Depends(get_settings)) -> TelegramClient:
+    """Provide the Telegram Bot API client."""
+    return TelegramClient(settings.bot_token)
+
+
+def _serialize_doc(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(k): _serialize_doc(v) for k, v in value.items() if k != "_id"}
+    if isinstance(value, list):
+        return [_serialize_doc(v) for v in value]
+    return value
+
+
+def _sanitize_config(config: dict[str, Any]) -> dict[str, Any]:
+    cleaned = _serialize_doc(config)
+    cleaned.pop("admin_panel_password_hash", None)
+    cleaned.pop("session_secret", None)
+    return cleaned
+
+
+def _get_base_url(request: Request) -> str:
+    forwarded_host = request.headers.get("x-forwarded-host")
+    forwarded_proto = request.headers.get("x-forwarded-proto", "https")
+    if forwarded_host:
+        return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    is_https = (
+        request.headers.get("x-forwarded-proto", "").lower() == "https"
+        or request.url.scheme == "https"
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=86400 * 7,
+        path="/",
+    )
+
+
+def require_dashboard_session(
+    admin_session: str | None = Cookie(default=None),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """FastAPI dependency enforcing an authenticated Web Admin session cookie."""
+    if not admin_session:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    payload = verify_session_token(admin_session, db, settings)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Session expired or invalid")
+    return payload
+
+
+class SetupPayload(BaseModel):
+    owner_id: int
+    bot_token: str
+    password: str = Field(min_length=6)
+
+
+class LoginPayload(BaseModel):
+    password: str
+
+
+class PasswordChangePayload(BaseModel):
+    new_password: str = Field(min_length=6)
+
+
+class BalanceUpdatePayload(BaseModel):
+    mode: str = Field(pattern="^(add|set)$")
+    amount: float
+    notify: bool = True
+
+
+class BanUpdatePayload(BaseModel):
+    is_banned: bool
+    notify: bool = True
+
+
+class AdminRolePayload(BaseModel):
+    is_admin: bool
+    notify: bool = True
+
+
+class DirectMessagePayload(BaseModel):
+    text: str = Field(min_length=1)
+
+
+class BroadcastPayload(BaseModel):
+    text: str = Field(min_length=1)
+
+
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dashboard_page(
+    request: Request,
+    token: str | None = Query(default=None),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> Response:
+    """Serve the Web Admin Dashboard UI (and exchange Telegram magic tokens)."""
+    if token:
+        uid = verify_magic_login_token(token, db, settings)
+        if uid is not None:
+            resp = RedirectResponse(url="/admin", status_code=302)
+            session_tok = create_session_token(db, settings, actor=f"tg:{uid}")
+            _set_session_cookie(resp, request, session_tok)
+            return resp
+
+    if not DASHBOARD_HTML_PATH.exists():
+        raise HTTPException(status_code=500, detail="Dashboard UI file missing.")
+    return HTMLResponse(DASHBOARD_HTML_PATH.read_text(encoding="utf-8"))
+
+
+@router.get("/api/admin/auth/status")
+async def auth_status(
+    admin_session: str | None = Cookie(default=None),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Report authentication state and whether initial password setup is complete."""
+    config = db.get_bot_config()
+    password_configured = bool(config.get("admin_panel_password_hash"))
+    authenticated = bool(
+        admin_session and verify_session_token(admin_session, db, settings)
+    )
+    return {
+        "authenticated": authenticated,
+        "password_configured": password_configured,
+        "owner_id_configured": bool(settings.owner_id),
+    }
+
+
+@router.post("/api/admin/auth/setup")
+async def auth_setup(
+    payload: SetupPayload,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Initialize the Web Admin Panel password using OWNER_ID + BOT_TOKEN verification."""
+    config = db.get_bot_config()
+    if config.get("admin_panel_password_hash"):
+        raise HTTPException(status_code=400, detail="Admin password is already configured.")
+
+    if settings.owner_id and payload.owner_id != settings.owner_id:
+        raise HTTPException(status_code=403, detail="Invalid Owner ID.")
+
+    if not settings.bot_token or not hmac.compare_digest(
+        payload.bot_token.strip(), settings.bot_token
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Bot Token.")
+
+    db.update_bot_config(
+        {
+            "admin_panel_password_hash": hash_password(payload.password),
+            "public_base_url": _get_base_url(request),
+        }
+    )
+    session_tok = create_session_token(db, settings, actor="owner")
+    _set_session_cookie(response, request, session_tok)
+    return {"ok": True}
+
+
+@router.post("/api/admin/auth/login")
+async def auth_login(
+    payload: LoginPayload,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Authenticate an admin using the dashboard password stored in MongoDB."""
+    config = db.get_bot_config()
+    stored_hash = str(config.get("admin_panel_password_hash") or "")
+    if not stored_hash:
+        raise HTTPException(
+            status_code=400, detail="Panel not initialized yet. Complete setup first."
+        )
+    if not verify_password(payload.password, stored_hash):
+        raise HTTPException(status_code=401, detail="Invalid password.")
+
+    session_tok = create_session_token(db, settings, actor="admin")
+    _set_session_cookie(response, request, session_tok)
+    return {"ok": True}
+
+
+@router.post("/api/admin/auth/logout")
+async def auth_logout(response: Response) -> dict[str, bool]:
+    """Clear the admin session cookie."""
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@router.post("/api/admin/auth/password")
+async def auth_change_password(
+    payload: PasswordChangePayload,
+    request: Request,
+    response: Response,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Update the dashboard password and rotate session secret."""
+    import secrets
+
+    db.update_bot_config(
+        {
+            "admin_panel_password_hash": hash_password(payload.new_password),
+            "session_secret": secrets.token_hex(32),
+        }
+    )
+    new_tok = create_session_token(db, settings, actor="admin")
+    _set_session_cookie(response, request, new_tok)
+    return {"ok": True}
+
+
+@router.get("/api/admin/overview")
+async def admin_overview(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Return live stats, dynamic bot config, admin list, and webhook status."""
+    config = _sanitize_config(db.get_bot_config())
+    stats = db.get_dashboard_stats()
+    admins = [_serialize_doc(a) for a in db.list_admins()]
+
+    webhook_info: dict[str, Any] = {}
+    try:
+        wh = await tg.get_webhook_info()
+        if wh.get("ok"):
+            webhook_info = wh.get("result") or {}
+    except Exception:
+        webhook_info = {}
+
+    return {
+        "stats": stats,
+        "config": config,
+        "owner_id": settings.owner_id,
+        "admins": admins,
+        "webhook": webhook_info,
+    }
+
+
+@router.put("/api/admin/settings")
+async def admin_update_settings(
+    payload: dict[str, Any],
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """Update any dynamic bot settings in MongoDB Atlas."""
+    updates: dict[str, Any] = {}
+    for key, val in payload.items():
+        if key not in EDITABLE_CONFIG_KEYS:
+            continue
+        if key == "video_links":
+            if not isinstance(val, list):
+                raise HTTPException(status_code=400, detail="video_links must be a list")
+            cleaned_links = []
+            for idx, item in enumerate(val):
+                if not isinstance(item, dict) or not str(item.get("link", "")).strip():
+                    raise HTTPException(
+                        status_code=400, detail=f"Invalid video item at index {idx}"
+                    )
+                cleaned_links.append(
+                    {
+                        "title": str(item.get("title") or f"Reward Video {idx + 1}").strip(),
+                        "link": str(item["link"]).strip(),
+                        "required": max(1, int(item.get("required", 1))),
+                    }
+                )
+            cleaned_links.sort(key=lambda x: x["required"])
+            updates["video_links"] = cleaned_links
+        elif key in {
+            "coin_to_inr_rate",
+            "bonus",
+            "bonus_cooldown_hours",
+            "ref_bonus",
+            "min_withdraw",
+        }:
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"{key} must be numeric") from exc
+            updates[key] = max(0.0, num)
+        elif key == "video_delete_seconds":
+            try:
+                updates[key] = max(0, int(val))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"{key} must be integer") from exc
+        elif key in {
+            "daily_bonus_enabled",
+            "withdrawals_enabled",
+            "video_rewards_enabled",
+            "protect_video_content",
+            "maintenance_mode",
+            "notify_owner_new_user",
+            "notify_owner_withdrawal",
+            "notify_owner_errors",
+        }:
+            updates[key] = bool(val)
+        elif key == "bot_username":
+            updates[key] = str(val or "").strip().lstrip("@")
+        else:
+            updates[key] = str(val or "").strip()
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No valid settings fields provided.")
+
+    updated = db.update_bot_config(updates)
+    return {"ok": True, "config": _sanitize_config(updated)}
+
+
+@router.get("/api/admin/users")
+async def admin_list_users(
+    search: str = Query(default=""),
+    filter: str = Query(default="all"),
+    limit: int = Query(default=50, ge=1, le=200),
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """List and search registered users."""
+    users, total = db.list_users(search=search, filter_type=filter, limit=limit)
+    return {"users": [_serialize_doc(u) for u in users], "total": total}
+
+
+@router.post("/api/admin/users/{user_id}/balance")
+async def admin_update_balance(
+    user_id: int,
+    payload: BalanceUpdatePayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Add to or set a user's coin balance."""
+    if payload.mode == "set":
+        new_bal = db.set_balance(user_id, payload.amount)
+    else:
+        new_bal = db.add_balance(user_id, payload.amount)
+
+    if payload.notify:
+        config = db.get_bot_config()
+        coin_name = str(config.get("coin_name") or "YEY")
+        if payload.mode == "add":
+            msg = f"💸 Admin has updated your balance by {format_num(payload.amount)} {coin_name} (Balance: {format_num(new_bal)} {coin_name})."
+        else:
+            msg = f"💸 Admin has set your balance to {format_num(new_bal)} {coin_name}."
+        await tg.send_message(user_id, msg)
+
+    return {"ok": True, "balance": new_bal}
+
+
+@router.post("/api/admin/users/{user_id}/ban")
+async def admin_ban_user(
+    user_id: int,
+    payload: BanUpdatePayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, bool]:
+    """Ban or unban a user from the dashboard."""
+    if settings.owner_id and user_id == settings.owner_id and payload.is_banned:
+        raise HTTPException(status_code=400, detail="Cannot ban the bot owner.")
+    db.set_user_ban(user_id, payload.is_banned)
+    if payload.notify:
+        msg = (
+            "🚫 You have been banned by the admin."
+            if payload.is_banned
+            else "✅ You have been unbanned by the admin."
+        )
+        await tg.send_message(user_id, msg)
+    return {"ok": True}
+
+
+@router.post("/api/admin/users/{user_id}/admin")
+async def admin_toggle_admin(
+    user_id: int,
+    payload: AdminRolePayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, bool]:
+    """Promote or demote a user as bot admin."""
+    db.set_user_admin(user_id, payload.is_admin)
+    if payload.notify:
+        msg = (
+            "🎉 You’ve been promoted to Admin!"
+            if payload.is_admin
+            else "🔻 You’ve been removed from Admin."
+        )
+        await tg.send_message(user_id, msg)
+    return {"ok": True}
+
+
+@router.post("/api/admin/users/{user_id}/message")
+async def admin_dm_user(
+    user_id: int,
+    payload: DirectMessagePayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Send a direct message to a user from the dashboard."""
+    res = await tg.send_message(
+        user_id,
+        (
+            "<b>💬 Message From Admin</b>\n"
+            "➖➖➖➖➖➖➖➖➖➖➖➖\n"
+            f"{escape_html(payload.text)}"
+        ),
+        parse_mode="HTML",
+    )
+    return {"ok": bool(res.get("ok")), "telegram_response": res}
+
+
+@router.get("/api/admin/withdrawals")
+async def admin_list_withdrawals(
+    status: str = Query(default="all"),
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """List withdrawal requests filtered by status."""
+    items = db.list_withdrawals(status=status, limit=100)
+    return {"withdrawals": [_serialize_doc(w) for w in items]}
+
+
+@router.post("/api/admin/withdrawals/{wid}/approve")
+async def admin_approve_withdrawal(
+    wid: str,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Approve a pending withdrawal request from the Web Dashboard."""
+    req = db.resolve_withdrawal(wid, "approved", settings.owner_id or 0)
+    if req is None:
+        raise HTTPException(status_code=404, detail="Pending withdrawal not found")
+
+    config = db.get_bot_config()
+    coin_name = escape_html(config.get("coin_name") or "YEY")
+    currency = escape_html(config.get("currency_symbol") or "₹")
+    rate = float(config.get("coin_to_inr_rate", 0.1))
+    amt = float(req.get("amount", 0.0))
+    inr_str = format_inr(amt, rate)
+    user_id = int(req["user_id"])
+
+    await tg.send_message(
+        user_id,
+        (
+            f"✅ Your withdrawal of {format_num(amt)} {coin_name} ({currency}{inr_str}) has been approved!\n\n"
+            f"💳 Sent to UPI: <code>{escape_html(req.get('wallet'))}</code>"
+        ),
+        parse_mode="HTML",
+    )
+    return {"ok": True, "withdrawal": _serialize_doc(req)}
+
+
+@router.post("/api/admin/withdrawals/{wid}/decline")
+async def admin_decline_withdrawal(
+    wid: str,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Decline a pending withdrawal request and refund the user's coins."""
+    req = db.resolve_withdrawal(wid, "declined", settings.owner_id or 0)
+    if req is None:
+        raise HTTPException(status_code=404, detail="Pending withdrawal not found")
+
+    config = db.get_bot_config()
+    coin_name = str(config.get("coin_name") or "YEY")
+    currency = str(config.get("currency_symbol") or "₹")
+    rate = float(config.get("coin_to_inr_rate", 0.1))
+    amt = float(req.get("amount", 0.0))
+    inr_str = format_inr(amt, rate)
+    user_id = int(req["user_id"])
+    db.add_balance(user_id, amt)
+
+    await tg.send_message(
+        user_id,
+        (
+            f"❌ Your withdrawal of {format_num(amt)} {coin_name} ({currency}{inr_str}) was declined.\n\n"
+            f"💸 {format_num(amt)} {coin_name} Coins have been refunded to your wallet.\n"
+            "If you find any problem you can contact admin using /report."
+        ),
+    )
+    return {"ok": True, "withdrawal": _serialize_doc(req)}
+
+
+@router.post("/api/admin/broadcast")
+async def admin_broadcast(
+    payload: BroadcastPayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, int]:
+    """Broadcast a message to all registered users from the Web Dashboard."""
+    user_ids = db.list_all_user_ids()
+    sent = 0
+    failed = 0
+    for uid in user_ids:
+        res = await tg.send_message(uid, payload.text)
+        if res.get("ok"):
+            sent += 1
+        else:
+            failed += 1
+    return {"total": len(user_ids), "sent": sent, "failed": failed}
+
+
+@router.post("/api/admin/webhook/sync")
+async def admin_sync_webhook(
+    request: Request,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Register this deployment's /api/webhook URL with Telegram."""
+    base_url = _get_base_url(request)
+    db.update_bot_config({"public_base_url": base_url})
+    webhook_url = f"{base_url}/api/webhook"
+    res = await tg.set_webhook(
+        webhook_url,
+        secret_token=settings.webhook_secret or None,
+    )
+    return {"ok": bool(res.get("ok")), "webhook_url": webhook_url, "telegram_response": res}
