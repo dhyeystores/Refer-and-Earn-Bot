@@ -140,3 +140,25 @@ async def cron_cleanup(
     """Delete any expired auto-delete messages stored in pending_deletes."""
     deleted = await cleanup_due_deletes(db, tg)
     return {"deleted": deleted}
+
+
+@app.exception_handler(404)
+async def debug_404_handler(request: Request, _exc: Any) -> Any:
+    """Temporarily expose non-secret routing scope metadata to diagnose Vercel 404."""
+    from fastapi.responses import JSONResponse
+
+    interesting_headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.startswith("x-") and "secret" not in k and "token" not in k
+    }
+    return JSONResponse(
+        status_code=404,
+        content={
+            "detail": "Not Found",
+            "scope_path": request.scope.get("path"),
+            "root_path": request.scope.get("root_path"),
+            "url_path": request.url.path,
+            "headers": interesting_headers,
+        },
+    )
