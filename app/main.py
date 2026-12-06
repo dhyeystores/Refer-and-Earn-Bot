@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 import hmac
-from typing import Any
+import sys
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qsl, urlencode
+
+_ROOT = str(Path(__file__).resolve().parent.parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
@@ -13,7 +20,38 @@ from app.handlers.router import cleanup_due_deletes, process_update
 from app.telegram import TelegramClient
 from app.web_admin import get_db, get_tg_client, router as web_admin_router
 
+
+class VercelRewritePathMiddleware:
+    """Restore original request path when Vercel rewrites /(.*) to /api/index.py."""
+
+    def __init__(self, asgi_app: Callable[..., Any]) -> None:
+        self.asgi_app = asgi_app
+
+    async def __call__(
+        self, scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]
+    ) -> None:
+        if scope.get("type") in {"http", "websocket"}:
+            raw_qs = scope.get("query_string", b"").decode("latin-1")
+            pairs = parse_qsl(raw_qs, keep_blank_values=True)
+            restored_path: str | None = None
+            filtered_pairs: list[tuple[str, str]] = []
+            for key, val in pairs:
+                if key == "__path" and restored_path is None:
+                    restored_path = val if val.startswith("/") else f"/{val}"
+                else:
+                    filtered_pairs.append((key, val))
+
+            if restored_path is not None:
+                scope = dict(scope)
+                scope["path"] = restored_path
+                scope["raw_path"] = restored_path.encode("utf-8")
+                scope["query_string"] = urlencode(filtered_pairs).encode("latin-1")
+
+        await self.asgi_app(scope, receive, send)
+
+
 app = FastAPI(title="Refer and Earn Telegram Bot", version="2.1.0")
+app.add_middleware(VercelRewritePathMiddleware)
 app.include_router(web_admin_router)
 
 

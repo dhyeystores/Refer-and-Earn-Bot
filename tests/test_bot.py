@@ -613,6 +613,22 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(wh_res.status_code, 200)
         self.assertTrue(wh_res.json()["ok"])
 
+    def test_vercel_rewrite_middleware_restores_path_and_query(self) -> None:
+        from api.index import app as vercel_app
+
+        wrapped_client = TestClient(vercel_app)
+        res_root = wrapped_client.get("/api/index.py?__path=/")
+        self.assertEqual(res_root.status_code, 200)
+        self.assertEqual(res_root.json()["status"], "ok")
+
+        res_health = wrapped_client.get("/api/index.py?__path=/api/health")
+        self.assertEqual(res_health.status_code, 200)
+        self.assertEqual(res_health.json()["database"], "connected")
+
+        res_admin = wrapped_client.get("/api/index.py?__path=/admin")
+        self.assertEqual(res_admin.status_code, 200)
+        self.assertIn("Admin Panel", res_admin.text)
+
 
 if __name__ == "__main__":
     unittest.main()
