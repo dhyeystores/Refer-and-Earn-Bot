@@ -319,6 +319,13 @@ async def admin_overview(
     except Exception as exc:
         bot_info = {"error": str(exc)}
 
+    tok = settings.bot_token
+    token_hint = (
+        f"{tok[:10]}...{tok[-4:]}"
+        if len(tok) > 15
+        else ("set" if tok else "missing")
+    )
+
     return {
         "stats": stats,
         "config": config,
@@ -326,6 +333,7 @@ async def admin_overview(
         "admins": admins,
         "webhook": webhook_info,
         "bot": bot_info,
+        "token_hint": token_hint,
     }
 
 

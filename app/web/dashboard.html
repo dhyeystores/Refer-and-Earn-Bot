@@ -535,7 +535,7 @@
         const data = await api("/api/admin/overview");
         currentConfig = data.config;
         document.getElementById("sidebarBotName").textContent = currentConfig.bot_name || "Refer & Earn Bot";
-        renderOverview(data.stats, data.webhook, data.bot);
+        renderOverview(data.stats, data.webhook, data.bot, data.token_hint);
         populateSettingsForm(currentConfig);
         renderVideoConfig(currentConfig);
       } catch (err) {
@@ -543,7 +543,7 @@
       }
     }
 
-    function renderOverview(s, wh, bot) {
+    function renderOverview(s, wh, bot, tokenHint) {
       const coin = esc(currentConfig.coin_name || "YEY");
       const cards = [
         ["Total Users", s.total_users],
@@ -570,6 +570,7 @@
         ? `<div style="margin-top:4px"><span class="badge badge-err">Last Webhook Error:</span> ${esc(wh.last_error_message)}</div>`
         : "";
       document.getElementById("webhookStatus").innerHTML = `
+        <div><b>Loaded BOT_TOKEN:</b> <code>${esc(tokenHint || "unknown")}</code></div>
         <div><b>Bot Token Status:</b> ${botStatus}</div>
         <div><b>Webhook URL:</b> <code>${esc(whUrl)}</code></div>
         <div><b>Pending Telegram Updates:</b> ${pendingUpdates}</div>
