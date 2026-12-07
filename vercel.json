@@ -34,12 +34,64 @@
       "destination": "/api/index.py?__path=/api/setup-webhook"
     },
     {
-      "source": "/api/cron/:path*",
-      "destination": "/api/index.py?__path=/api/cron/:path*"
+      "source": "/api/cron/cleanup",
+      "destination": "/api/index.py?__path=/api/cron/cleanup"
     },
     {
-      "source": "/api/admin/:path*",
-      "destination": "/api/index.py?__path=/api/admin/:path*"
+      "source": "/api/admin/auth/status",
+      "destination": "/api/index.py?__path=/api/admin/auth/status"
+    },
+    {
+      "source": "/api/admin/auth/setup",
+      "destination": "/api/index.py?__path=/api/admin/auth/setup"
+    },
+    {
+      "source": "/api/admin/auth/login",
+      "destination": "/api/index.py?__path=/api/admin/auth/login"
+    },
+    {
+      "source": "/api/admin/auth/logout",
+      "destination": "/api/index.py?__path=/api/admin/auth/logout"
+    },
+    {
+      "source": "/api/admin/auth/password",
+      "destination": "/api/index.py?__path=/api/admin/auth/password"
+    },
+    {
+      "source": "/api/admin/overview",
+      "destination": "/api/index.py?__path=/api/admin/overview"
+    },
+    {
+      "source": "/api/admin/settings",
+      "destination": "/api/index.py?__path=/api/admin/settings"
+    },
+    {
+      "source": "/api/admin/users",
+      "destination": "/api/index.py?__path=/api/admin/users"
+    },
+    {
+      "source": "/api/admin/users/:uid/:action",
+      "destination": "/api/index.py?__path=/api/admin/users/:uid/:action"
+    },
+    {
+      "source": "/api/admin/withdrawals",
+      "destination": "/api/index.py?__path=/api/admin/withdrawals"
+    },
+    {
+      "source": "/api/admin/withdrawals/:wid/:action",
+      "destination": "/api/index.py?__path=/api/admin/withdrawals/:wid/:action"
+    },
+    {
+      "source": "/api/admin/broadcast",
+      "destination": "/api/index.py?__path=/api/admin/broadcast"
+    },
+    {
+      "source": "/api/admin/webhook/sync",
+      "destination": "/api/index.py?__path=/api/admin/webhook/sync"
+    },
+    {
+      "source": "/api/admin/test-bot",
+      "destination": "/api/index.py?__path=/api/admin/test-bot"
     }
   ]
 }
