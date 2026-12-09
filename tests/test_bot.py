@@ -194,6 +194,8 @@ class FakeTelegramClient:
         self.webhooks: list[dict[str, Any]] = []
         self.my_commands_calls: list[list[dict[str, str]]] = []
         self.chat_members: dict[tuple[str | int, int], Any] = {}
+        self.bad_chats: set[str | int] = set()
+        self.chat_info: dict[str | int, dict[str, Any]] = {}
         self.user_avatars: dict[int, int] = {}
         self.created_invites: list[str | int] = []
         self._next_msg_id = 100
@@ -239,7 +241,7 @@ class FakeTelegramClient:
         return {"ok": True, "result": True}
 
     async def get_me(self) -> dict[str, Any]:
-        return {"ok": True, "result": {"username": "demoreferobot"}}
+        return {"ok": True, "result": {"id": 999999, "username": "demoreferobot"}}
 
     async def get_user_profile_photos(
         self, user_id: int, limit: int = 1
@@ -249,13 +251,26 @@ class FakeTelegramClient:
         return {"ok": True, "result": {"total_count": count, "photos": photos[:limit]}}
 
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> dict[str, Any]:
-        entry = self.chat_members.get((chat_id, user_id), "member")
+        if chat_id in self.bad_chats:
+            return {"ok": False, "description": "Chat not found"}
+        default = (
+            {"status": "administrator", "can_invite_users": True}
+            if user_id == 999999
+            else "member"
+        )
+        entry = self.chat_members.get((chat_id, user_id), default)
         if isinstance(entry, dict):
             return {"ok": True, "result": entry}
         return {"ok": True, "result": {"status": entry}}
 
     async def get_chat(self, chat_id: int | str) -> dict[str, Any]:
-        return {"ok": True, "result": {"id": chat_id}}
+        if chat_id in self.bad_chats:
+            return {"ok": False, "description": "Chat not found"}
+        meta = dict(self.chat_info.get(chat_id) or {})
+        meta.setdefault("id", chat_id)
+        if isinstance(chat_id, str) and chat_id.startswith("@"):
+            meta.setdefault("username", chat_id.lstrip("@"))
+        return {"ok": True, "result": meta}
 
     async def create_chat_invite_link(
         self, chat_id: int | str, *, name: str | None = None
@@ -1231,10 +1246,10 @@ class ReferBotTests(unittest.TestCase):
         )
         self.assertEqual(res.status_code, 200)
 
-        # 1) Promo code CRUD & /redeem
+        # 1) Promo code CRUD & /redeem (no max_uses cap; 1x per user)
         p_res = self.client.post(
             "/api/admin/promo-codes",
-            json={"code": "LAUNCH25", "reward": 25.0, "max_uses": 2, "expires_hours": 0},
+            json={"code": "LAUNCH25", "reward": 25.0, "expires_hours": 0},
         )
         self.assertEqual(p_res.status_code, 200)
 
@@ -1434,6 +1449,100 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(owner_doc["verified_ip"], "10.0.99.9")
         self.assertEqual(owner_doc["verified_region"], "Mountain View, CA, US")
         self.assertFalse(owner_doc["is_banned"])
+
+    def test_bulk_promo_codes_and_combined_channel_management(self) -> None:
+        self._authenticate_dashboard()
+        owner = self.settings.owner_id
+
+        # 1) Dashboard has no Max Uses input
+        dash_html = self.client.get("/admin").text
+        self.assertNotIn("promoMaxUsesInput", dash_html)
+        self.assertIn("bulkChannelsInput", dash_html)
+
+        # 2) Bulk Promo Code Creation (valid, in-batch duplicate, DB duplicate, invalid line)
+        res1 = self.client.post(
+            "/api/admin/promo-codes",
+            json={
+                "code": "WELCOME50\nBONUS100\n\nWELCOME50\nbad code!\nNEWUSER25",
+                "reward": 15.0,
+                "expires_hours": 0,
+            },
+        )
+        self.assertEqual(res1.status_code, 200)
+        body1 = res1.json()
+        self.assertEqual(body1["created_count"], 3)
+        self.assertEqual(
+            [c["code"] for c in body1["created"]],
+            ["WELCOME50", "BONUS100", "NEWUSER25"],
+        )
+        self.assertEqual(body1["duplicates"], ["WELCOME50"])
+        self.assertEqual(body1["invalid"], ["bad code!"])
+
+        # Re-submitting an existing DB code is rejected as duplicate
+        res_dup = self.client.post(
+            "/api/admin/promo-codes",
+            json={"code": "WELCOME50\nBONUS100", "reward": 15.0, "expires_hours": 0},
+        )
+        self.assertEqual(res_dup.status_code, 400)
+        self.assertIn("WELCOME50", res_dup.json()["detail"])
+
+        # Multiple users can redeem the same promo code (no max_uses), each user only once
+        self.post_update(msg_update(6001, "/start", first_name="U1", username="u6001"))
+        self.post_update(msg_update(6002, "/start", first_name="U2", username="u6002"))
+        self.post_update(msg_update(6003, "/start", first_name="U3", username="u6003"))
+        for uid in (6001, 6002, 6003):
+            self.post_update(msg_update(uid, "/redeem WELCOME50", first_name=f"User{uid}", username=f"u{uid}"))
+            self.assertEqual(self.db.get_user(uid)["balance"], 20.0)
+            # Second redeem by same user blocked
+            self.post_update(msg_update(uid, "/redeem WELCOME50", first_name=f"User{uid}", username=f"u{uid}"))
+            self.assertEqual(self.db.get_user(uid)["balance"], 20.0)
+
+        # 3) Combined /channels Bulk Add + Bot Admin Permission Verification
+        self.tg.chat_info["@chan_ok"] = {"type": "channel", "title": "Main Channel"}
+        self.tg.chat_info[-100777111] = {"type": "supergroup", "title": "Main Group"}
+        self.tg.chat_info["@chan_noadmin"] = {"type": "channel", "title": "No Admin Chan"}
+        self.tg.chat_members[("@chan_noadmin", 999999)] = "member"
+        self.tg.bad_chats.add("@chan_dead")
+
+        self.post_update(msg_update(owner, "/channels", first_name="Owner"))
+        self.assertIn("Channel &amp; Group Management", self.tg.sent_messages[-1]["text"])
+        self.post_update(msg_update(owner, "➕ Bulk Add Channels / Groups", first_name="Owner"))
+        self.post_update(
+            msg_update(
+                owner,
+                "https://t.me/chan_ok\n"
+                "-100777111 https://t.me/+grp777\n"
+                "https://t.me/chan_noadmin\n"
+                "https://t.me/chan_dead\n"
+                "https://t.me/chan_ok\n"
+                "not_a_valid_link",
+                first_name="Owner",
+            )
+        )
+        bulk_reply = self.tg.sent_messages[-1]["text"]
+        self.assertIn("Added: <b>2</b>", bulk_reply)
+        self.assertIn("Main Channel", bulk_reply)
+        self.assertIn("Main Group", bulk_reply)
+        self.assertIn("lacks administrator rights", bulk_reply)
+        self.assertIn("Inaccessible", bulk_reply)
+        self.assertIn("duplicate", bulk_reply.lower())
+        self.assertIn("Invalid", bulk_reply)
+
+        channels = self.db.get_bot_config()["membership_channels"]
+        self.assertEqual(len(channels), 2)
+
+        # 4) Quick Check All Channels detects when bot loses admin rights
+        self.tg.chat_members[(-100777111, 999999)] = "left"
+        self.post_update(msg_update(owner, "🔍 Check All Channels", first_name="Owner"))
+        chk_txt = self.tg.sent_messages[-1]["text"]
+        self.assertIn("Total: <b>2</b> | Valid: <b>1</b> | Issues: <b>1</b>", chk_txt)
+        self.assertIn("not a member", chk_txt.lower())
+
+        # Also verify Web Admin endpoints for bulk-add and check-all
+        web_chk = self.client.post("/api/admin/channels/check-all")
+        self.assertEqual(web_chk.status_code, 200)
+        self.assertEqual(len(web_chk.json()["valid"]), 1)
+        self.assertEqual(len(web_chk.json()["invalid"]), 1)
 
 
 if __name__ == "__main__":

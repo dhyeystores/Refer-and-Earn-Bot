@@ -41,6 +41,8 @@ from app.handlers.common import (
     render_dynamic_text,
     resolve_log_target,
     run_referral_clawback_for_user,
+    bulk_add_channels_and_groups,
+    check_all_registered_channels,
 )
 from app.telegram import TelegramClient
 
@@ -223,10 +225,13 @@ class BroadcastPayload(BaseModel):
 
 
 class PromoCreatePayload(BaseModel):
-    code: str = Field(min_length=2, max_length=32)
+    code: str = Field(min_length=1)
     reward: float = Field(gt=0)
-    max_uses: int = Field(default=100, ge=1)
     expires_hours: float = Field(default=0.0, ge=0.0)
+
+
+class BulkChannelsPayload(BaseModel):
+    links: str = Field(min_length=1)
 
 
 def _record_admin_ip(request: Request, db: BotDatabase, uid: int) -> None:
@@ -973,17 +978,33 @@ async def admin_create_promo_code(
     _session: dict[str, Any] = Depends(require_dashboard_session),
     db: BotDatabase = Depends(get_db),
 ) -> dict[str, Any]:
-    """Create a new promo / gift code."""
-    try:
-        doc = db.create_promo_code(
-            payload.code,
-            payload.reward,
-            max_uses=payload.max_uses,
-            expires_hours=payload.expires_hours,
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Promo code already exists or invalid.") from exc
-    return {"ok": True, "promo_code": _serialize_doc(doc)}
+    """Create one or more promo / gift codes (one per line), skipping duplicates."""
+    result = db.create_promo_codes_bulk(
+        payload.code,
+        payload.reward,
+        expires_hours=payload.expires_hours,
+    )
+    created = [_serialize_doc(c) for c in result["created"]]
+    duplicates = result["duplicates"]
+    invalid = result["invalid"]
+
+    if not created:
+        parts = []
+        if duplicates:
+            parts.append(f"Duplicate code(s): {', '.join(duplicates)}")
+        if invalid:
+            parts.append(f"Invalid code(s): {', '.join(invalid)}")
+        detail = " | ".join(parts) if parts else "No valid promo codes provided."
+        raise HTTPException(status_code=400, detail=detail)
+
+    return {
+        "ok": True,
+        "created": created,
+        "created_count": len(created),
+        "duplicates": duplicates,
+        "invalid": invalid,
+        "promo_code": created[0] if len(created) == 1 else None,
+    }
 
 
 @router.post("/api/admin/promo-codes/{code}/toggle")
@@ -1111,3 +1132,30 @@ async def admin_export_withdrawals_csv(
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="withdrawals_export.csv"'},
     )
+
+
+@router.post("/api/admin/channels/bulk-add")
+async def admin_bulk_add_channels(
+    payload: BulkChannelsPayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Bulk-add channel/group links and verify bot admin permissions for each."""
+    res = await bulk_add_channels_and_groups(db, tg, payload.links)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Bulk add failed"))
+    return res
+
+
+@router.post("/api/admin/channels/check-all")
+async def admin_check_all_channels(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Verify bot membership and admin permissions across all registered channels/groups."""
+    res = await check_all_registered_channels(db, tg)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Check failed"))
+    return res

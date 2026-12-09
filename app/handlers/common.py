@@ -615,3 +615,310 @@ async def run_referral_clawback_for_user(
         )
 
     return clawback_count, round(clawback_amount, 4)
+
+
+def parse_channel_or_group_line(
+    raw_line: str,
+) -> tuple[dict[str, str] | None, str | None]:
+    """Parse one channel/group link or ID line into {chat_id, invite_link} or error."""
+    line = raw_line.strip()
+    if not line:
+        return None, None
+
+    # Support optional "<chat_id> <invite_link>" or "<chat_id> | <invite_link>"
+    tokens = [t.strip() for t in re.split(r"[\s|]+", line) if t.strip()]
+    first = tokens[0]
+    invite_link = tokens[1] if len(tokens) > 1 and "t.me/" in tokens[1].lower() else ""
+
+    # Private invite link alone without numeric chat ID cannot be resolved by Bot API
+    if re.match(r"^(?:https?://)?t\.me/(?:\+|joinchat/)", first, flags=re.IGNORECASE):
+        return (
+            None,
+            "Invite link alone cannot be resolved; provide numeric Chat ID first (e.g. -1001234567890 https://t.me/+...)",
+        )
+
+    # https://t.me/<username> or t.me/<username>
+    pub_url = re.match(
+        r"^(?:https?://)?(?:www\.)?t\.me/([A-Za-z][A-Za-z0-9_]{3,31})/?$",
+        first,
+        flags=re.IGNORECASE,
+    )
+    if pub_url:
+        uname = pub_url.group(1)
+        if uname.lower() == "c":
+            return None, "Invalid link: use public @username or numeric Chat ID (-100...)"
+        return {"chat_id": f"@{uname}", "invite_link": invite_link}, None
+
+    # @username
+    if re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}", first):
+        return {"chat_id": first, "invite_link": invite_link}, None
+
+    # Numeric chat ID (-1001234567890 or -123456789)
+    if re.fullmatch(r"-\d{5,20}", first):
+        return {"chat_id": first, "invite_link": invite_link}, None
+
+    return None, "Invalid channel/group link or Chat ID format"
+
+
+async def inspect_channel_bot_permissions(
+    tg: TelegramClient,
+    chat_id: str,
+    bot_id: int,
+    *,
+    invite_link: str = "",
+    title_override: str = "",
+    kind_override: str = "",
+) -> dict[str, Any]:
+    """Verify chat accessibility, bot membership, and admin rights for a channel/group."""
+    target = _tg_chat_ref(chat_id)
+    chat_res = await tg.get_chat(target)
+    if not chat_res.get("ok"):
+        desc = str(chat_res.get("description") or "Chat not found or inaccessible")
+        return {
+            "ok": False,
+            "chat_id": chat_id,
+            "title": title_override or chat_id,
+            "reason": f"Inaccessible / invalid: {desc}",
+        }
+
+    chat_obj = chat_res.get("result") or {}
+    chat_type = str(chat_obj.get("type") or "").lower()
+    if chat_type and chat_type not in {"channel", "group", "supergroup"}:
+        return {
+            "ok": False,
+            "chat_id": chat_id,
+            "title": title_override or chat_id,
+            "reason": f"Unsupported chat type: {chat_type}",
+        }
+
+    username = str(chat_obj.get("username") or "").strip()
+    is_public = bool(username or chat_id.startswith("@"))
+    is_group = chat_type in {"group", "supergroup"}
+    inferred_kind = (
+        ("public_group" if is_public else "private_group")
+        if is_group
+        else ("public_channel" if is_public else "private_channel")
+    )
+    final_kind = kind_override or inferred_kind
+    final_title = (
+        title_override
+        or str(chat_obj.get("title") or "").strip()
+        or (f"@{username}" if username else chat_id)
+    )
+    final_invite = invite_link or str(chat_obj.get("invite_link") or "").strip()
+
+    member_res = await tg.get_chat_member(target, bot_id)
+    if not member_res.get("ok"):
+        desc = str(member_res.get("description") or "Bot is not a member")
+        return {
+            "ok": False,
+            "chat_id": chat_id,
+            "title": final_title,
+            "kind": final_kind,
+            "reason": f"Not accessible: {desc}",
+        }
+
+    member = member_res.get("result") or {}
+    status = str(member.get("status") or "").lower()
+    if status in {"left", "kicked", ""}:
+        return {
+            "ok": False,
+            "chat_id": chat_id,
+            "title": final_title,
+            "kind": final_kind,
+            "reason": "Bot is not a member of this chat",
+        }
+    if status not in {"administrator", "creator"}:
+        return {
+            "ok": False,
+            "chat_id": chat_id,
+            "title": final_title,
+            "kind": final_kind,
+            "reason": f"Bot lacks administrator rights (current status: {status})",
+        }
+
+    if not is_public and not final_invite and status == "administrator":
+        if member.get("can_invite_users") is False:
+            return {
+                "ok": False,
+                "chat_id": chat_id,
+                "title": final_title,
+                "kind": final_kind,
+                "reason": "Bot lacks 'Invite Users via Link' permission for private chat",
+            }
+
+    return {
+        "ok": True,
+        "chat_id": chat_id,
+        "title": final_title,
+        "kind": final_kind,
+        "status": status,
+        "reason": "Admin permissions verified",
+        "entry": {
+            "chat_id": chat_id,
+            "title": final_title,
+            "invite_link": final_invite,
+            "kind": final_kind,
+        },
+    }
+
+
+async def bulk_add_channels_and_groups(
+    db: BotDatabase, tg: TelegramClient, raw_lines: str
+) -> dict[str, Any]:
+    """Parse, deduplicate, and verify bot admin permissions for bulk channel/group links."""
+    me_res = await tg.get_me()
+    bot_id = int(((me_res.get("result") or {}).get("id")) or 0)
+    if not me_res.get("ok") or not bot_id:
+        return {
+            "ok": False,
+            "error": "Unable to resolve bot identity via Telegram getMe.",
+            "added": [],
+            "results": [],
+        }
+
+    config = db.get_bot_config()
+    existing = normalize_membership_channels(config.get("membership_channels") or [])
+    existing_ids = {e["chat_id"].lower() for e in existing}
+
+    results: list[dict[str, Any]] = []
+    added: list[dict[str, str]] = []
+
+    for raw_line in (raw_lines or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        parsed, err = parse_channel_or_group_line(line)
+        if err or parsed is None:
+            results.append(
+                {
+                    "input": line,
+                    "ok": False,
+                    "status": "invalid",
+                    "reason": err or "Invalid link",
+                }
+            )
+            continue
+
+        cid = parsed["chat_id"]
+        if cid.lower() in existing_ids:
+            results.append(
+                {
+                    "input": line,
+                    "chat_id": cid,
+                    "ok": False,
+                    "status": "duplicate",
+                    "reason": "Already registered (duplicate skipped)",
+                }
+            )
+            continue
+
+        inspected = await inspect_channel_bot_permissions(
+            tg,
+            cid,
+            bot_id,
+            invite_link=parsed.get("invite_link", ""),
+        )
+        if not inspected.get("ok"):
+            results.append(
+                {
+                    "input": line,
+                    "chat_id": cid,
+                    "title": inspected.get("title", cid),
+                    "ok": False,
+                    "status": "failed",
+                    "reason": inspected.get("reason", "Permission check failed"),
+                }
+            )
+            continue
+
+        entry = inspected["entry"]
+        existing.append(entry)
+        existing_ids.add(cid.lower())
+        added.append(entry)
+        results.append(
+            {
+                "input": line,
+                "chat_id": entry["chat_id"],
+                "title": entry["title"],
+                "kind": entry["kind"],
+                "ok": True,
+                "status": "added",
+                "reason": inspected.get("reason", "Added"),
+            }
+        )
+
+    if added:
+        db.update_bot_config({"membership_channels": existing, "required_channel": ""})
+
+    return {
+        "ok": True,
+        "added": added,
+        "added_count": len(added),
+        "results": results,
+        "membership_channels": existing,
+    }
+
+
+async def check_all_registered_channels(
+    db: BotDatabase, tg: TelegramClient
+) -> dict[str, Any]:
+    """Check membership and admin permissions for all registered Force-Sub channels/groups."""
+    config = db.get_bot_config()
+    entries = normalize_membership_channels(config.get("membership_channels") or [])
+    if not entries:
+        return {"ok": True, "total": 0, "valid": [], "invalid": [], "results": []}
+
+    me_res = await tg.get_me()
+    bot_id = int(((me_res.get("result") or {}).get("id")) or 0)
+    if not me_res.get("ok") or not bot_id:
+        return {
+            "ok": False,
+            "error": "Unable to resolve bot identity via Telegram getMe.",
+            "total": len(entries),
+            "valid": [],
+            "invalid": [],
+            "results": [],
+        }
+
+    valid: list[dict[str, Any]] = []
+    invalid: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
+    seen_targets: dict[str, dict[str, Any]] = {}
+
+    for entry in entries:
+        key = entry["chat_id"].lower()
+        if key in seen_targets:
+            inspected = seen_targets[key]
+        else:
+            inspected = await inspect_channel_bot_permissions(
+                tg,
+                entry["chat_id"],
+                bot_id,
+                invite_link=entry.get("invite_link", ""),
+                title_override=entry.get("title", ""),
+                kind_override=entry.get("kind", ""),
+            )
+            seen_targets[key] = inspected
+
+        item = {
+            "chat_id": entry["chat_id"],
+            "title": inspected.get("title") or entry["title"],
+            "kind": inspected.get("kind") or entry["kind"],
+            "ok": bool(inspected.get("ok")),
+            "reason": inspected.get("reason", ""),
+        }
+        results.append(item)
+        if item["ok"]:
+            valid.append(item)
+        else:
+            invalid.append(item)
+
+    return {
+        "ok": True,
+        "total": len(entries),
+        "valid": valid,
+        "invalid": invalid,
+        "results": results,
+    }

@@ -88,6 +88,11 @@ def _parse_command(raw_text: str, config: dict[str, Any]) -> tuple[str, str]:
         "🔄 new code": ("/newcaptcha", ""),
         "🌐 open web admin panel": ("/panel", ""),
         "🛡️ verification settings": ("/verifySettings", ""),
+        "📢 channels & groups": ("/channels", ""),
+        "➕ bulk add channels / groups": ("/channels", "bulk"),
+        "🔍 check all channels": ("/channels", "check"),
+        "📋 list channels": ("/channels", "list"),
+        "🗑 clear channels": ("/channels", "clear"),
         "⚠️ ban user": ("/ban", ""),
         "🔓 unban user": ("/unban", ""),
         f"🕹️ change {coin_name} balance": ("/ChangeBal", ""),
@@ -182,6 +187,7 @@ async def _dispatch_pending_state(ctx: BotContext, state: dict[str, Any]) -> Non
         "/ChangeBonus": lambda: admin.handle_change_bonus_reply(ctx),
         "/ReferBonus": lambda: admin.handle_refer_bonus_reply(ctx),
         "/MinWith": lambda: admin.handle_min_with_reply(ctx),
+        "/channelsBulkAdd": lambda: admin.handle_channels_bulk_add_reply(ctx),
     }
 
     handler = state_handlers.get(cmd)
@@ -224,6 +230,7 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
         "/statistics": lambda: support.handle_statistics(ctx),
         "/stats": lambda: support.handle_stats(ctx),
         "/admin": lambda: admin.handle_admin_panel(ctx, edit=is_edit),
+        "/channels": lambda: admin.handle_channels_menu(ctx),
         "/verifySettings": lambda: admin.handle_verify_settings(ctx),
         "/toggleVerify": lambda: admin.handle_toggle_verify(ctx),
         "/panel": lambda: admin.handle_web_panel_link(ctx),

@@ -334,11 +334,22 @@
           <div class="card">
             <div class="topbar" style="margin-bottom:10px">
               <h3 style="margin:0">📢 Force-Join Channels &amp; Groups (Public / Private)</h3>
-              <button class="btn btn-sm" type="button" onclick="addForceSubItem()">➕ Add Channel / Group</button>
+              <div class="row">
+                <button class="btn btn-ghost btn-sm" type="button" onclick="checkAllChannels()">🔍 Check All Channels</button>
+                <button class="btn btn-sm" type="button" onclick="addForceSubItem()">➕ Add Row</button>
+              </div>
             </div>
             <p class="hint">
-              Add the bot as <b>Admin</b> in each public/private channel or group. For private chats, use numeric ID (e.g. <code>-1001234567890</code>) and paste an invite link (<code>https://t.me/+...</code>) or leave invite link blank to auto-create one.
+              Add the bot as <b>Admin</b> in each public/private channel or group. You can paste multiple links/IDs below (one per line) to verify bot admin permissions &amp; add them automatically, or edit individual rows below.
             </p>
+            <div style="padding:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;margin-bottom:14px">
+              <div class="field" style="margin-bottom:8px">
+                <label>Bulk Add Channel / Group Links (one per line)</label>
+                <textarea id="bulkChannelsInput" rows="3" placeholder="https://t.me/channel1&#10;https://t.me/channel2&#10;-1001234567890 https://t.me/+invite"></textarea>
+              </div>
+              <button class="btn btn-sm" type="button" onclick="bulkAddChannels()">➕ Bulk Add &amp; Check Admin</button>
+              <div id="channelCheckResults" class="hint" style="margin-top:10px"></div>
+            </div>
             <div class="form-grid" style="margin-bottom:12px">
               <label class="check-row"><input type="checkbox" name="force_sub_enabled" /> Enable Force-Sub Verification</label>
               <label class="check-row"><input type="checkbox" name="referral_require_referred_fsub" /> Referred User Must Join Force-Sub for Credit</label>
@@ -514,16 +525,19 @@
       <section id="tab-engage" class="tab-panel hidden">
         <div class="card">
           <h3>🎟 Promo / Gift Codes (/redeem)</h3>
+          <p class="hint">Enter one or multiple promo codes (one per line). Each code is redeemable once per user with no global max-uses limit.</p>
           <div class="form-grid">
-            <div class="field"><label>Code</label><input type="text" id="promoCodeInput" placeholder="WELCOME50" /></div>
-            <div class="field"><label>Reward (Points)</label><input type="number" step="0.1" id="promoRewardInput" value="10" /></div>
-            <div class="field"><label>Max Uses</label><input type="number" min="1" id="promoMaxUsesInput" value="100" /></div>
-            <div class="field"><label>Expires In Hours (0=never)</label><input type="number" min="0" step="1" id="promoExpiresInput" value="0" /></div>
+            <div class="field"><label>Promo Code(s) — One Per Line</label><textarea id="promoCodeInput" rows="4" placeholder="WELCOME50&#10;BONUS100&#10;NEWUSER25&#10;SPECIAL10"></textarea></div>
+            <div>
+              <div class="field"><label>Reward (Points)</label><input type="number" step="0.1" id="promoRewardInput" value="10" /></div>
+              <div class="field"><label>Expires In Hours (0=never)</label><input type="number" min="0" step="1" id="promoExpiresInput" value="0" /></div>
+            </div>
           </div>
-          <button class="btn btn-sm" type="button" onclick="createPromoCode()">➕ Create Promo Code</button>
+          <button class="btn btn-sm" type="button" onclick="createPromoCode()">➕ Create Promo Code(s)</button>
+          <div id="promoFeedback" class="hint" style="margin-top:10px"></div>
           <div class="table-wrap" style="margin-top:14px">
             <table>
-              <thead><tr><th>Code</th><th>Reward</th><th>Used / Max</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Code</th><th>Reward</th><th>Redemptions</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="promoCodesBody"></tbody>
             </table>
           </div>
@@ -884,6 +898,53 @@
     function removeForceSubItem(idx) {
       forceSubState.splice(idx, 1);
       renderForceSubFields();
+    }
+
+    function _renderChannelCheckReport(results) {
+      const box = document.getElementById("channelCheckResults");
+      if (!results || !results.length) {
+        box.innerHTML = `<span class="hint">No channels checked.</span>`;
+        return;
+      }
+      box.innerHTML = results.map(r => {
+        const badge = r.ok ? `<span class="badge badge-ok">OK</span>` : (r.status === "duplicate" ? `<span class="badge badge-warn">Duplicate</span>` : `<span class="badge badge-err">Failed</span>`);
+        const label = esc(r.title || r.chat_id || r.input || "");
+        return `<div style="margin-top:4px">${badge} <b>${label}</b> — ${esc(r.reason)}</div>`;
+      }).join("");
+    }
+
+    async function bulkAddChannels() {
+      const links = document.getElementById("bulkChannelsInput").value.trim();
+      if (!links) return showToast("Paste one or more channel/group links first.");
+      try {
+        const res = await api("/api/admin/channels/bulk-add", {
+          method: "POST",
+          body: JSON.stringify({ links }),
+        });
+        _renderChannelCheckReport(res.results);
+        if (res.added_count > 0) {
+          document.getElementById("bulkChannelsInput").value = "";
+          forceSubState = res.membership_channels || forceSubState;
+          renderForceSubFields();
+        }
+        showToast(`Added ${res.added_count} channel(s)/group(s)!`);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
+    async function checkAllChannels() {
+      try {
+        const res = await api("/api/admin/channels/check-all", { method: "POST" });
+        if (res.total === 0) {
+          document.getElementById("channelCheckResults").innerHTML = `<span class="hint">No channels/groups registered yet.</span>`;
+          return showToast("No channels registered.");
+        }
+        _renderChannelCheckReport(res.results);
+        showToast(`Checked ${res.total}: ${res.valid.length} valid, ${res.invalid.length} issue(s)`);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
     }
 
     async function applyVerifyPreset(captchaOn, phoneOn, ipOn) {
@@ -1365,7 +1426,7 @@
           <tr>
             <td><code>${esc(c.code)}</code></td>
             <td><b>${esc(c.reward)} ${coin}</b></td>
-            <td>${esc(c.used_count)} / ${esc(c.max_uses)}</td>
+            <td>${esc(c.used_count)}</td>
             <td><span class="badge ${c.active ? 'badge-ok' : 'badge-warn'}">${c.active ? 'Active' : 'Paused'}</span></td>
             <td>
               <div class="row">
@@ -1382,15 +1443,23 @@
     async function createPromoCode() {
       const code = document.getElementById("promoCodeInput").value.trim();
       const reward = Number(document.getElementById("promoRewardInput").value || 0);
-      const max_uses = Number(document.getElementById("promoMaxUsesInput").value || 100);
       const expires_hours = Number(document.getElementById("promoExpiresInput").value || 0);
-      if (!code || reward <= 0) return showToast("Enter valid code & reward.");
+      const fb = document.getElementById("promoFeedback");
+      if (!code || reward <= 0) return showToast("Enter at least one code & positive reward.");
       try {
-        await api("/api/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, reward, max_uses, expires_hours }) });
+        const res = await api("/api/admin/promo-codes", {
+          method: "POST",
+          body: JSON.stringify({ code, reward, expires_hours }),
+        });
         document.getElementById("promoCodeInput").value = "";
-        showToast("Promo code created!");
+        const msgs = [`Created ${res.created_count}: ${(res.created || []).map(c => c.code).join(", ")}`];
+        if (res.duplicates && res.duplicates.length) msgs.push(`Skipped duplicates: ${res.duplicates.join(", ")}`);
+        if (res.invalid && res.invalid.length) msgs.push(`Invalid: ${res.invalid.join(", ")}`);
+        fb.textContent = msgs.join(" | ");
+        showToast(`Created ${res.created_count} promo code(s)!`);
         await loadPromoCodes();
       } catch (err) {
+        fb.textContent = "Error: " + err.message;
         showToast("Error: " + err.message);
       }
     }

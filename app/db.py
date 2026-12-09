@@ -1107,10 +1107,9 @@ class BotDatabase:
         self,
         code: str,
         reward: float,
-        max_uses: int = 100,
         expires_hours: float = 0.0,
     ) -> dict[str, Any]:
-        """Create a new promo / gift code in MongoDB."""
+        """Create a new promo / gift code in MongoDB (no max_uses cap; 1x per user)."""
         cleaned = code.strip().upper()
         now = utc_now()
         expires_at = (
@@ -1121,7 +1120,6 @@ class BotDatabase:
         doc = {
             "code": cleaned,
             "reward": round(max(0.0, float(reward)), 4),
-            "max_uses": max(1, int(max_uses)),
             "used_count": 0,
             "active": True,
             "expires_at": expires_at,
@@ -1129,6 +1127,43 @@ class BotDatabase:
         }
         self.promo_codes.insert_one(doc)
         return doc
+
+    def create_promo_codes_bulk(
+        self,
+        raw_codes: str,
+        reward: float,
+        expires_hours: float = 0.0,
+    ) -> dict[str, Any]:
+        """Create multiple promo codes from newline-separated input with duplicate/format checks."""
+        created: list[dict[str, Any]] = []
+        duplicates: list[str] = []
+        invalid: list[str] = []
+        seen_in_batch: set[str] = set()
+
+        for line in (raw_codes or "").splitlines():
+            cleaned = line.strip().upper()
+            if not cleaned:
+                continue
+            if not re.fullmatch(r"[A-Z0-9_-]{2,32}", cleaned):
+                invalid.append(line.strip())
+                continue
+            if cleaned in seen_in_batch or self.promo_codes.find_one({"code": cleaned}):
+                duplicates.append(cleaned)
+                continue
+            seen_in_batch.add(cleaned)
+            try:
+                doc = self.create_promo_code(
+                    cleaned, reward, expires_hours=expires_hours
+                )
+                created.append(doc)
+            except DuplicateKeyError:
+                duplicates.append(cleaned)
+
+        return {
+            "created": created,
+            "duplicates": duplicates,
+            "invalid": invalid,
+        }
 
     def list_promo_codes(self) -> list[dict[str, Any]]:
         """List all promo codes newest first."""
@@ -1171,9 +1206,6 @@ class BotDatabase:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
             if current_time > expires_at:
                 return False, "expired", 0.0, 0.0
-
-        if int(promo.get("used_count", 0)) >= int(promo.get("max_uses", 1)):
-            return False, "limit", 0.0, 0.0
 
         try:
             self.promo_claims.insert_one(

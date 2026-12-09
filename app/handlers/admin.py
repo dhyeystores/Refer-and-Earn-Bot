@@ -6,12 +6,15 @@ from app.auth import create_magic_login_token
 from app.db import utc_now
 from app.handlers.common import (
     BotContext,
+    bulk_add_channels_and_groups,
+    check_all_registered_channels,
     escape_html,
     format_inr,
     format_num,
     format_user_link,
     get_admin_log_target,
     get_bot_username,
+    normalize_membership_channels,
     parse_float_arg,
     parse_int_arg,
     render_dynamic_text,
@@ -37,11 +40,12 @@ async def handle_admin_panel(ctx: BotContext, edit: bool = False) -> None:
     markup = reply_keyboard(
         [
             ["🌐 Open Web Admin Panel", "🛡️ Verification Settings"],
+            ["📢 Channels & Groups", "🕒 Pending Withdrawals"],
             ["⚠️ Ban User", "🔓 Unban User"],
             [f"🕹️ Change {coin_name} Balance", "💼 Check User Wallet"],
-            ["📤 Message User", "🕒 Pending Withdrawals"],
-            ["🎁 Update Bonus", "📢 Update Refer Bonus"],
-            ["💰 Set Min Withdraw", "➕ Add Admin", "➖ Remove Admin"],
+            ["📤 Message User", "🎁 Update Bonus"],
+            ["📢 Update Refer Bonus", "💰 Set Min Withdraw"],
+            ["➕ Add Admin", "➖ Remove Admin"],
             ["← Menu"],
         ]
     )
@@ -139,6 +143,184 @@ async def handle_toggle_verify(ctx: BotContext) -> None:
         )
 
     await handle_verify_settings(ctx, edit=True)
+
+
+def _channels_reply_keyboard() -> dict:
+    return reply_keyboard(
+        [
+            ["➕ Bulk Add Channels / Groups", "🔍 Check All Channels"],
+            ["📋 List Channels", "🗑 Clear Channels"],
+            ["⬅️ Back to Admin", "← Menu"],
+        ]
+    )
+
+
+async def handle_channels_menu(ctx: BotContext) -> None:
+    """Combined Telegram command (/channels) to bulk-add, check, list, or clear channels & groups."""
+    if not await require_admin(ctx):
+        return
+
+    arg = ctx.args.strip()
+    lower = arg.lower()
+
+    if lower == "bulk":
+        ctx.db.set_user_state(ctx.user_id, {"command": "/channelsBulkAdd"})
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            (
+                "📢 <b>Bulk Add Channels &amp; Groups</b>\n\n"
+                "Send one or more Telegram channel/group links or IDs (one per line):\n\n"
+                "<code>https://t.me/channel1\n"
+                "https://t.me/channel2\n"
+                "-1001234567890 https://t.me/+invite</code>"
+            ),
+            parse_mode="HTML",
+            reply_markup=reply_keyboard([["⛔ Cancel"]]),
+        )
+        return
+
+    if lower == "check":
+        await handle_check_all_channels(ctx)
+        return
+
+    if lower == "list":
+        config = ctx.db.get_bot_config()
+        entries = normalize_membership_channels(config.get("membership_channels") or [])
+        if not entries:
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                "📭 No Force-Sub channels or groups are registered yet.",
+                reply_markup=_channels_reply_keyboard(),
+            )
+            return
+        lines = [
+            f"<b>📢 Registered Channels &amp; Groups ({len(entries)}):</b>\n"
+        ]
+        for idx, e in enumerate(entries, start=1):
+            lines.append(
+                f"{idx}. <b>{escape_html(e['title'])}</b> — <code>{escape_html(e['chat_id'])}</code> ({escape_html(e['kind'])})"
+            )
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            "\n".join(lines),
+            parse_mode="HTML",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    if lower == "clear":
+        ctx.db.update_bot_config({"membership_channels": [], "required_channel": ""})
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            "🗑 Cleared all registered channels and groups.",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    # If links were passed directly after `/channels ...`, process them immediately
+    if arg:
+        await _process_bulk_channels_text(ctx, arg)
+        return
+
+    config = ctx.db.get_bot_config()
+    entries = normalize_membership_channels(config.get("membership_channels") or [])
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        (
+            "📢 <b>Channel &amp; Group Management</b>\n\n"
+            f"Registered chats: <b>{len(entries)}</b>\n"
+            "Choose an action below or run <code>/channels</code> followed by links (one per line)."
+        ),
+        parse_mode="HTML",
+        reply_markup=_channels_reply_keyboard(),
+    )
+
+
+async def handle_channels_bulk_add_reply(ctx: BotContext) -> None:
+    """Process multi-line channel/group links sent by an admin."""
+    if not await require_admin(ctx):
+        return
+    await _process_bulk_channels_text(ctx, ctx.text)
+
+
+async def _process_bulk_channels_text(ctx: BotContext, raw_text: str) -> None:
+    res = await bulk_add_channels_and_groups(ctx.db, ctx.tg, raw_text)
+    if not res.get("ok"):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            f"❌ {escape_html(res.get('error', 'Failed to process channels.'))}",
+            parse_mode="HTML",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    results = res.get("results") or []
+    if not results:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            "⚠️ No links or chat IDs were found in your message.",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    lines = [
+        f"📢 <b>Bulk Channel/Group Results</b> (Added: <b>{res.get('added_count', 0)}</b>):\n"
+    ]
+    for item in results:
+        icon = "✅" if item.get("ok") else ("⚠️" if item.get("status") == "duplicate" else "❌")
+        label = escape_html(item.get("title") or item.get("chat_id") or item.get("input"))
+        reason = escape_html(item.get("reason", ""))
+        lines.append(f"{icon} <b>{label}</b> — {reason}")
+
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        "\n".join(lines),
+        parse_mode="HTML",
+        reply_markup=_channels_reply_keyboard(),
+    )
+
+
+async def handle_check_all_channels(ctx: BotContext) -> None:
+    """Quickly verify bot membership and admin permissions across all registered chats."""
+    if not await require_admin(ctx):
+        return
+    res = await check_all_registered_channels(ctx.db, ctx.tg)
+    if not res.get("ok"):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            f"❌ {escape_html(res.get('error', 'Permission check failed.'))}",
+            parse_mode="HTML",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    total = int(res.get("total", 0))
+    if total == 0:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            "📭 No channels or groups registered to check.",
+            reply_markup=_channels_reply_keyboard(),
+        )
+        return
+
+    valid = res.get("valid") or []
+    invalid = res.get("invalid") or []
+    lines = [
+        f"🔍 <b>Channel/Group Permission Check</b>\n"
+        f"Total: <b>{total}</b> | Valid: <b>{len(valid)}</b> | Issues: <b>{len(invalid)}</b>\n"
+    ]
+    for item in res.get("results") or []:
+        icon = "✅" if item.get("ok") else "❌"
+        lines.append(
+            f"{icon} <b>{escape_html(item.get('title'))}</b> (<code>{escape_html(item.get('chat_id'))}</code>) — {escape_html(item.get('reason'))}"
+        )
+
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        "\n".join(lines),
+        parse_mode="HTML",
+        reply_markup=_channels_reply_keyboard(),
+    )
 
 
 async def handle_web_panel_link(ctx: BotContext) -> None:
