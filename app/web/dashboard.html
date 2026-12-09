@@ -489,7 +489,7 @@
       <section id="tab-users" class="tab-panel hidden">
         <div class="card">
           <div class="row" style="margin-bottom:14px">
-            <input type="text" id="userSearch" placeholder="Search by Telegram ID, name, @username, or wallet..." style="max-width:360px" />
+            <input type="text" id="userSearch" placeholder="Search by ID, name, @username, wallet, IP, or region..." style="max-width:360px" />
             <select id="userFilter" style="max-width:180px">
               <option value="all">All Users</option>
               <option value="admins">Admins</option>
@@ -499,10 +499,11 @@
             <button class="btn btn-sm" onclick="loadUsers()">Search</button>
             <a class="btn btn-sm btn-ghost" href="/api/admin/export/users.csv" target="_blank" style="text-decoration:none">⬇️ Export Users CSV</a>
           </div>
+          <div id="regionSummary" class="pill-vars" style="margin-bottom:14px"></div>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Telegram ID</th><th>User</th><th>Points (Available / Locked)</th><th>Referrals & Earned</th><th>Wallet</th><th>Status</th><th>Actions</th></tr>
+                <tr><th>Telegram ID</th><th>User</th><th>Points (Available / Locked)</th><th>Referrals & Earned</th><th>Wallet</th><th>IP &amp; Region (GeoIP2)</th><th>Status</th><th>Actions</th></tr>
               </thead>
               <tbody id="usersBody"></tbody>
             </table>
@@ -1198,9 +1199,14 @@
         const data = await api(`/api/admin/users?search=${encodeURIComponent(search)}&filter=${encodeURIComponent(filter)}`);
         const coin = esc(currentConfig.coin_name || "PTS");
         const tbody = document.getElementById("usersBody");
+        const regEl = document.getElementById("regionSummary");
+        const regs = data.region_summary || [];
+        regEl.innerHTML = regs.length
+          ? `<span class="hint" style="margin-right:6px">🌍 Regions:</span>` + regs.map(r => `<code style="cursor:pointer" onclick="document.getElementById('userSearch').value='${esc(r.region === 'Unverified / No IP' ? '' : r.region)}';loadUsers()">${esc(r.region)}: <b>${esc(r.count)}</b></code>`).join(" ")
+          : "";
         usersCache = {};
         if (!data.users.length) {
-          tbody.innerHTML = `<tr><td colspan="7" class="hint">No matching users.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="8" class="hint">No matching users.</td></tr>`;
           return;
         }
         tbody.innerHTML = data.users.map(u => {
@@ -1210,8 +1216,10 @@
             u.is_banned ? '<span class="badge badge-err">Banned</span>' : '<span class="badge">Active</span>',
             u.captcha_verified ? '<span class="badge badge-ok">Captcha</span>' : "",
             u.phone_verified ? `<span class="badge badge-ok">${esc(u.phone_number || "Phone")}</span>` : "",
-            u.ip_verified ? `<span class="badge badge-ok">${esc(u.verified_ip || "IP")}${u.verified_country ? " (" + esc(u.verified_country) + ")" : ""}</span>` : "",
+            u.ip_verified ? '<span class="badge badge-ok">IP/Device</span>' : "",
           ].filter(Boolean).join(" ");
+          const regionTxt = u.verified_region || u.verified_country || (u.verified_ip ? "Unknown" : "Not checked");
+          const ipTxt = u.verified_ip ? `<code>${esc(u.verified_ip)}</code>` : `<span class="hint">No IP</span>`;
           const bal = u.balance ?? 0;
           const locked = u.locked_balance ?? 0;
           const refEarned = u.referral_earned ?? 0;
@@ -1222,6 +1230,7 @@
               <td><b>${esc(bal)} ${coin}</b><br><small class="hint">Locked: ${esc(locked)} ${coin}</small></td>
               <td><b>${esc(u.referral_count ?? 0)}</b><br><small class="hint">Earned: ${esc(refEarned)} ${coin}</small></td>
               <td><code>${esc(u.wallet || "not set")}</code></td>
+              <td><b>${esc(regionTxt)}</b><br>${ipTxt}</td>
               <td>${statusBadges}</td>
               <td>
                 <div class="row">

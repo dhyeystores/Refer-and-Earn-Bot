@@ -218,6 +218,9 @@ class BotDatabase:
                 "ip_verified": False,
                 "verified_ip": None,
                 "verified_country": None,
+                "verified_region": None,
+                "verified_city": None,
+                "verified_country_name": None,
                 "device_hash": None,
                 "bonus_streak": 0,
                 "unlocked_video_index": 0,
@@ -271,12 +274,20 @@ class BotDatabase:
                 lname = str(u.get("last_name") or "").lower()
                 uname = str(u.get("username") or "").lower()
                 wallet = str(u.get("wallet") or "").lower()
+                vip = str(u.get("verified_ip") or "").lower()
+                vreg = str(u.get("verified_region") or "").lower()
+                vcountry = str(u.get("verified_country") or "").lower()
+                vcity = str(u.get("verified_city") or "").lower()
                 if (
                     term in uid_str
                     or term in fname
                     or term in lname
                     or term in uname
                     or term in wallet
+                    or term in vip
+                    or term in vreg
+                    or term in vcountry
+                    or term in vcity
                 ):
                     filtered.append(u)
             all_matching = filtered
@@ -385,12 +396,18 @@ class BotDatabase:
         ip_address: str,
         country: str = "",
         device_hash: str = "",
+        region: str = "",
+        city: str = "",
+        country_name: str = "",
     ) -> None:
-        """Mark a user as IP/device-verified and store their verified IP, country, and device."""
+        """Mark a user as IP/device-verified and store IP, country, region, city, and device."""
         fields: dict[str, Any] = {
             "ip_verified": True,
             "verified_ip": ip_address,
             "verified_country": country or None,
+            "verified_region": region or None,
+            "verified_city": city or None,
+            "verified_country_name": country_name or None,
             "updated_at": utc_now(),
         }
         if device_hash:

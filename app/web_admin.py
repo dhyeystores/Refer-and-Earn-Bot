@@ -29,6 +29,7 @@ from app.config import (
     get_settings,
 )
 from app.db import BotDatabase, get_mongo_database, utc_now
+from app.geoip import resolve_ip_region
 from app.handlers.common import (
     ensure_commands_synced,
     escape_html,
@@ -586,9 +587,43 @@ async def admin_list_users(
     _session: dict[str, Any] = Depends(require_dashboard_session),
     db: BotDatabase = Depends(get_db),
 ) -> dict[str, Any]:
-    """List and search registered users."""
+    """List and search registered users with geoip2-enriched region info."""
     users, total = db.list_users(search=search, filter_type=filter, limit=limit)
-    return {"users": [_serialize_doc(u) for u in users], "total": total}
+    region_counts: dict[str, int] = {}
+    enriched: list[dict[str, Any]] = []
+    for u in users:
+        ip_addr = str(u.get("verified_ip") or "").strip()
+        region_label = str(u.get("verified_region") or "").strip()
+        if ip_addr and not region_label:
+            geo = resolve_ip_region(
+                ip_addr, header_country=str(u.get("verified_country") or "")
+            )
+            region_label = geo.get("label") or "Unknown"
+            u["verified_region"] = region_label
+            if geo.get("city") and not u.get("verified_city"):
+                u["verified_city"] = geo["city"]
+            if geo.get("country_code") and not u.get("verified_country"):
+                u["verified_country"] = geo["country_code"]
+            if region_label and region_label != "Unknown":
+                db.users.update_one(
+                    {"telegram_id": u["telegram_id"]},
+                    {
+                        "$set": {
+                            "verified_region": region_label,
+                            "verified_city": u.get("verified_city"),
+                            "verified_country": u.get("verified_country"),
+                        }
+                    },
+                )
+        bucket = region_label or ("Unknown" if ip_addr else "Unverified / No IP")
+        region_counts[bucket] = region_counts.get(bucket, 0) + 1
+        enriched.append(_serialize_doc(u))
+
+    region_summary = [
+        {"region": reg, "count": cnt}
+        for reg, cnt in sorted(region_counts.items(), key=lambda x: x[1], reverse=True)
+    ]
+    return {"users": enriched, "total": total, "region_summary": region_summary}
 
 
 @router.post("/api/admin/users/{user_id}/balance")
@@ -699,6 +734,10 @@ async def admin_reset_user_verification(
                 "ip_verified": False,
                 "verified_ip": None,
                 "verified_country": None,
+                "verified_region": None,
+                "verified_city": None,
+                "verified_country_name": None,
+                "device_hash": None,
                 "updated_at": utc_now(),
             }
         },
@@ -988,6 +1027,8 @@ async def admin_export_users_csv(
             "phone_number",
             "verified_ip",
             "verified_country",
+            "verified_region",
+            "verified_city",
             "is_banned",
             "created_at",
         ]
@@ -1008,6 +1049,8 @@ async def admin_export_users_csv(
                 u.get("phone_number", ""),
                 u.get("verified_ip", ""),
                 u.get("verified_country", ""),
+                u.get("verified_region", ""),
+                u.get("verified_city", ""),
                 bool(u.get("is_banned", False)),
                 u.get("created_at", ""),
             ]

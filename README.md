@@ -57,10 +57,10 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ### F. Withdrawals, Users & Moderation
 - **Withdrawal Queue & CSV Exports**: Filter `pending`, `approved`, `declined`, or `all` requests; **Approve** runs optional referral clawback, deducts locked balance, and announces to `public_log_channel`, while **Decline** atomically refunds `locked_balance`. Download CSV reports anytime (`GET /api/admin/export/users.csv`, `GET /api/admin/export/withdrawals.csv`).
 - **Promo Code & Offer Wall Manager**: Create, toggle, or delete `/redeem` promo codes (with max uses & expiry hours) and manage `/tasks` (with optional channel/group auto-verification).
-- **User Directory & Actions**: Search users by Telegram ID, name, `@username`, or wallet; filter by `All`, `Admins`, `Banned`, or `Has Wallet`.
+- **User Directory, GeoIP2 Regions & Actions**: Search users by Telegram ID, name, `@username`, wallet, IP address, or resolved region; view live **Users by Region** breakdown (`geoip2` + edge geo headers); filter by `All`, `Admins`, `Banned`, or `Has Wallet`.
 - **Per-User Controls**: Adjust points (`+/-`), ban/unban, promote/demote admins, reset verification flags, audit referrals (`Audit Refs`), or send direct messages to any user from `/admin`.
 - **Telegram In-Chat Admin Commands**:
-  - `/admin` — Inline Admin Menu (including **🛡️ Verification & Profile Gate** quick toggles)
+  - `/admin` — Reply Keyboard Admin Menu (including **🛡️ Verification Settings** quick toggles)
   - `/panel` — Generate 15-minute Web Admin magic login link
   - `/AddAdmin` & `/RemoveAdmin` — Owner-only admin role management
   - `/ban` & `/unban` — User moderation
@@ -75,7 +75,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ## 2. User Feature List
 
 ### A. Onboarding, Profile Gate, Welcome Bonus & Security Gates
-- **Account Profile Gate**: Checks the user's Telegram **avatar**, **`@username`**, and **nickname** on entry; users missing required fields see a checklist with a **✅ Check Again** button (`/checkProfile`) before gaining entry.
+- **Account Profile Gate**: Checks the user's Telegram **avatar**, **`@username`**, and **nickname** on entry; users missing required fields see a checklist with a **✅ Check Profile** keyboard button before gaining entry.
 - **Instant Welcome Bonus**: Valid accounts receive a dynamic one-time `welcome_bonus` immediately on `/start` before joining Force-Sub chats or passing verification (with duplicate claim protection).
 - **Deep-Link Referral Attribution**: `/start <referrer_id>` links the user to their referrer (blocking self-referrals and duplicate attributions).
 - **Force-Sub Join Flow**: Guided prompt listing only the unjoined required public/private channels and groups with direct join/invite buttons and an instant **✅ Check** verification button (`/joined`).
@@ -85,7 +85,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - **Step 3 — Web IP Check**: One-tap **🌐 Verify Connection** link to `/verify-ip` followed by **✅ Check** confirmation.
 
 ### B. Menu, Navigation & Earning
-- **Clean Inline-First Home Menu**: Dynamic inline dashboard (`/start`, `/homeMenu`) plus support for custom Telegram `/` commands and button labels.
+- **Clean Reply Keyboard Menu Everywhere**: Persistent Reply Keyboard dashboard (`/start`, `/homeMenu`, profile, invite, withdraw confirm/cancel, FAQs, tasks, and admin panel) plus support for custom Telegram `/` commands and dynamic button labels.
 - **Periodic Claimable Bonus & Daily Streaks (`/bonus`)**: Claim configurable bonus points every `bonus_cooldown_hours` with progressive consecutive-day streak bonuses and an exact countdown (`Xh Ym Zs`) when on cooldown.
 - **Top Referrers Leaderboard (`/top`)**: View top 10 referrers and referral earnings live.
 - **Promo / Gift Codes (`/redeem`)**: Redeem admin-issued bonus codes once per account.
@@ -103,7 +103,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 
 ### D. Support, FAQs, Stats & Optional Unlocks
 - **Direct Support (`/support` / `/report`)**: Message admins directly from inside the bot and receive direct admin replies (`/reply`).
-- **Interactive FAQs (`/FAQs`)**: Browse dynamic FAQ topics via inline buttons.
+- **Interactive FAQs (`/FAQs`)**: Browse dynamic FAQ topics via Reply Keyboard buttons.
 - **Bot Statistics (`/statistics` / `/stats`)**: View global member count, total withdrawals, and request stats.
 - **Optional Video Rewards (`/checkrefs`, `/getvideo`)**: When enabled by the admin, track referral milestone tiers and receive protected reward media.
 
@@ -118,6 +118,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 │   ├── auth.py             # PBKDF2 hashing & HMAC session, magic-login & IP tokens
 │   ├── config.py           # Minimal env settings & dynamic DB default seeds
 │   ├── db.py               # MongoDB Atlas client & atomic repository
+│   ├── geoip.py            # geoip2 + edge header IP geolocation resolver
 │   ├── main.py             # FastAPI webhook, /verify-ip, health & cron cleanup routes
 │   ├── telegram.py         # Async Telegram Bot API client (httpx)
 │   ├── web_admin.py        # Web Admin Panel REST API & cookie auth routes

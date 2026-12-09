@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from app.auth import verify_ip_verify_token
 from app.config import Settings, get_settings
 from app.db import BotDatabase, get_mongo_database
+from app.geoip import resolve_ip_region
 from app.handlers.common import (
     BotContext,
     ensure_commands_synced,
@@ -515,7 +516,20 @@ async def verify_ip_page(
         return HTMLResponse(_render_device_verify_html(token, bot_url=bot_url))
 
     already_ip_verified = bool(user_doc.get("ip_verified"))
-    db.mark_ip_verified(uid, client_ip, country)
+    geo = resolve_ip_region(
+        client_ip,
+        header_country=country,
+        header_region=request.headers.get("x-vercel-ip-country-region") or "",
+        header_city=request.headers.get("x-vercel-ip-city") or "",
+    )
+    db.mark_ip_verified(
+        uid,
+        client_ip,
+        geo.get("country_code") or country,
+        region=geo.get("label") or "",
+        city=geo.get("city") or "",
+        country_name=geo.get("country_name") or "",
+    )
     if not already_ip_verified:
         ctx = BotContext(
             chat_id=chat_id,
@@ -627,7 +641,21 @@ async def verify_ip_submit(
             )
 
     already_ip_verified = bool(user_doc.get("ip_verified"))
-    db.mark_ip_verified(uid, client_ip, country, device_hash=dev_hash)
+    geo = resolve_ip_region(
+        client_ip,
+        header_country=country,
+        header_region=request.headers.get("x-vercel-ip-country-region") or "",
+        header_city=request.headers.get("x-vercel-ip-city") or "",
+    )
+    db.mark_ip_verified(
+        uid,
+        client_ip,
+        geo.get("country_code") or country,
+        device_hash=dev_hash,
+        region=geo.get("label") or "",
+        city=geo.get("city") or "",
+        country_name=geo.get("country_name") or "",
+    )
     if not already_ip_verified:
         ctx = BotContext(
             chat_id=chat_id,

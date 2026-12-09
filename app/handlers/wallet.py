@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.handlers.common import (
     BotContext,
+    build_main_reply_keyboard,
     check_required_channel,
     escape_html,
     format_inr,
@@ -12,6 +13,7 @@ from app.handlers.common import (
     get_admin_log_target,
     parse_float_arg,
     render_dynamic_text,
+    reply_keyboard,
 )
 
 
@@ -36,31 +38,18 @@ async def handle_profile(ctx: BotContext, edit: bool = False) -> None:
         ctx=ctx,
         locked_balance_line=locked_line,
     )
-    markup = {
-        "inline_keyboard": [
-            [
-                {"text": f"💳 {wallet_btn_txt} Wallet", "callback_data": "/setwallet"},
-                {"text": "🕒 Activity", "callback_data": "/checkHistory"},
-            ],
-            [{"text": "← Menu", "callback_data": "/homeMenu back"}],
+    markup = reply_keyboard(
+        [
+            [f"💳 {wallet_btn_txt} Wallet", "🕒 Activity"],
+            ["💸 Withdraw", "← Menu"],
         ]
-    }
-
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id,
-            ctx.message_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-        )
+    )
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        txt,
+        parse_mode="HTML",
+        reply_markup=markup,
+    )
 
 
 async def handle_check_history(ctx: BotContext) -> None:
@@ -74,25 +63,15 @@ async def handle_check_history(ctx: BotContext) -> None:
         hist_txt = "\n\n".join(f"{i}. {item}" for i, item in enumerate(items, start=1))
 
     txt = render_dynamic_text(config, "txt_history", ctx=ctx, history=hist_txt)
-    markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/profile back"}]]}
+    markup = reply_keyboard([["💰 Balance", "← Menu"]])
 
-    if ctx.is_callback and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id,
-            ctx.message_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-            disable_web_page_preview=True,
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-            disable_web_page_preview=True,
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        txt,
+        parse_mode="HTML",
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
 
 
 async def handle_setwallet(ctx: BotContext) -> None:
@@ -118,6 +97,7 @@ async def handle_wallet_prompt(ctx: BotContext) -> None:
         ctx.chat_id,
         render_dynamic_text(config, "txt_set_wallet_prompt", ctx=ctx),
         parse_mode="HTML",
+        reply_markup=reply_keyboard([["⛔ Cancel"]]),
     )
 
 
@@ -204,11 +184,7 @@ async def handle_withdraw(ctx: BotContext) -> None:
             ctx.chat_id,
             render_dynamic_text(config, "txt_withdraw_no_wallet", ctx=ctx),
             parse_mode="HTML",
-            reply_markup={
-                "inline_keyboard": [
-                    [{"text": "🏦 Set Wallet Address", "callback_data": "/setwallet"}]
-                ]
-            },
+            reply_markup=reply_keyboard([["🏦 Set Wallet Address", "← Menu"]]),
         )
         return
 
@@ -217,6 +193,7 @@ async def handle_withdraw(ctx: BotContext) -> None:
         ctx.chat_id,
         render_dynamic_text(config, "txt_withdraw_amount_prompt", ctx=ctx),
         parse_mode="HTML",
+        reply_markup=reply_keyboard([["⛔ Cancel"]]),
     )
 
 
@@ -289,27 +266,26 @@ async def handle_withdraw_amount_reply(ctx: BotContext) -> None:
         fiat_value=format_inr(amount, rate),
         wallet=escape_html(wallet_addr),
     )
+    ctx.db.set_user_state(
+        ctx.user_id, {"command": "/confirmWithdrawPending", "wid": wid}
+    )
     await ctx.tg.send_message(
         ctx.chat_id,
-        txt,
+        txt + f"\n\n🔖 <b>Request ID:</b> <code>{wid}</code>",
         parse_mode="HTML",
-        reply_markup={
-            "inline_keyboard": [
-                [
-                    {"text": "☑️ Confirm", "callback_data": f"/confirmWithdraw {wid}"},
-                    {"text": "❌ Cancel", "callback_data": f"/cancelWithdraw {wid}"},
-                ]
-            ]
-        },
+        reply_markup=reply_keyboard([["☑️ Confirm Withdrawal", "❌ Cancel Withdrawal"]]),
     )
 
 
 async def handle_confirm_withdraw(ctx: BotContext) -> None:
     """Lock balance, mark withdrawal pending, and notify private log / owner."""
-    wid = ctx.args.strip()
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    pending_wid = str((user.get("pending_state") or {}).get("wid") or "")
+    wid = ctx.args.strip() or pending_wid
     if not wid:
         return
 
+    ctx.db.set_user_state(ctx.user_id, None)
     config = ctx.db.get_bot_config()
     req = ctx.db.transition_withdrawal_status(wid, "confirming", "pending")
     if not req or int(req["user_id"]) != ctx.user_id:
@@ -323,6 +299,7 @@ async def handle_confirm_withdraw(ctx: BotContext) -> None:
             ctx.chat_id,
             render_dynamic_text(config, "txt_withdraw_insufficient", ctx=ctx),
             parse_mode="HTML",
+            reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
         )
         return
 
@@ -333,12 +310,12 @@ async def handle_confirm_withdraw(ctx: BotContext) -> None:
         amount=format_num(amount),
         wid=wid,
     )
-    if ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, submitted_txt, parse_mode="HTML"
-        )
-    else:
-        await ctx.tg.send_message(ctx.chat_id, submitted_txt, parse_mode="HTML")
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        submitted_txt,
+        parse_mode="HTML",
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
+    )
 
     target_chat, target_thread = get_admin_log_target(
         config,
@@ -385,17 +362,22 @@ async def handle_confirm_withdraw(ctx: BotContext) -> None:
 
 async def handle_cancel_withdraw(ctx: BotContext) -> None:
     """Cancel an unconfirmed withdrawal request."""
-    wid = ctx.args.strip()
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    pending_wid = str((user.get("pending_state") or {}).get("wid") or "")
+    wid = ctx.args.strip() or pending_wid
     if not wid:
         return
 
+    ctx.db.set_user_state(ctx.user_id, None)
     config = ctx.db.get_bot_config()
     req = ctx.db.transition_withdrawal_status(wid, "confirming", "cancelled")
     if not req or int(req["user_id"]) != ctx.user_id:
         return
 
     txt = render_dynamic_text(config, "txt_withdraw_cancelled", ctx=ctx)
-    if ctx.message_id:
-        await ctx.tg.edit_message_text(ctx.chat_id, ctx.message_id, txt, parse_mode="HTML")
-    else:
-        await ctx.tg.send_message(ctx.chat_id, txt, parse_mode="HTML")
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        txt,
+        parse_mode="HTML",
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
+    )

@@ -15,6 +15,7 @@ from app.handlers.common import (
     parse_float_arg,
     parse_int_arg,
     render_dynamic_text,
+    reply_keyboard,
     require_admin,
     require_owner,
     resolve_log_target,
@@ -23,7 +24,7 @@ from app.handlers.common import (
 
 
 async def handle_admin_panel(ctx: BotContext, edit: bool = False) -> None:
-    """Display the inline admin control panel."""
+    """Display the Reply Keyboard admin control panel."""
     if not ctx.db.is_user_admin(ctx.user_id):
         await ctx.tg.send_message(
             ctx.chat_id, "⛔ You are not authorized to access the Admin Panel."
@@ -33,48 +34,30 @@ async def handle_admin_panel(ctx: BotContext, edit: bool = False) -> None:
     config = ctx.db.get_bot_config()
     coin_name = str(config.get("coin_name") or "PTS")
 
-    buttons = [
-        [{"text": "🌐 Open Web Admin Panel", "callback_data": "/panel"}],
-        [{"text": "🛡️ Verification & Profile Gate", "callback_data": "/verifySettings"}],
+    markup = reply_keyboard(
         [
-            {"text": "⚠️ Ban", "callback_data": "/ban"},
-            {"text": "🔓 Unban", "callback_data": "/unban"},
-        ],
-        [{"text": f"🕹️ Change {coin_name} Balance", "callback_data": "/ChangeBal"}],
-        [{"text": "📤 Message User", "callback_data": "/contactuser"}],
-        [
-            {"text": "🎁 Update Bonus", "callback_data": "/ChangeBonus"},
-            {"text": "📢 Update Refer Bonus", "callback_data": "/ReferBonus"},
-        ],
-        [
-            {"text": "💰 Set Min Withdraw", "callback_data": "/MinWith"},
-            {"text": "🕒 Pending Withdrawals", "callback_data": "/pending"},
-        ],
-        [{"text": "💼 Check User Wallet", "callback_data": "/FindUserBal"}],
-        [
-            {"text": "➕ Add Admin", "callback_data": "/AddAdmin"},
-            {"text": "➖ Remove Admin", "callback_data": "/RemoveAdmin"},
-        ],
-    ]
+            ["🌐 Open Web Admin Panel", "🛡️ Verification Settings"],
+            ["⚠️ Ban User", "🔓 Unban User"],
+            [f"🕹️ Change {coin_name} Balance", "💼 Check User Wallet"],
+            ["📤 Message User", "🕒 Pending Withdrawals"],
+            ["🎁 Update Bonus", "📢 Update Refer Bonus"],
+            ["💰 Set Min Withdraw", "➕ Add Admin", "➖ Remove Admin"],
+            ["← Menu"],
+        ]
+    )
     text = (
         f'👋 Welcome <a href="tg://user?id={ctx.user_id}">{escape_html(ctx.first_name)}</a>\n\n'
         "🔒 You are in Admin Panel\n"
         "💡 Use <b>Open Web Admin Panel</b> to configure all bot texts, points, "
         "channels, FAQs, and payouts in one place."
     )
-    markup = {"inline_keyboard": buttons}
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+    )
 
 
 def _render_verify_settings_payload(config: dict) -> tuple[str, dict]:
-    """Build inline text and keyboard for Verification & Profile Gate toggles."""
+    """Build text and Reply Keyboard for Verification & Profile Gate toggles."""
     def badge(flag: bool) -> str:
         return "✅ ON" if flag else "❌ OFF"
 
@@ -96,31 +79,16 @@ def _render_verify_settings_payload(config: dict) -> tuple[str, dict]:
         f"• 2. Share Phone Number: <b>{badge(ph)}</b>\n"
         f"• 3. Web IP Check: <b>{badge(ip)}</b>"
     )
-    markup = {
-        "inline_keyboard": [
-            [
-                {"text": f"🖼 Avatar: {badge(av)}", "callback_data": "/toggleVerify avatar"},
-                {"text": f"🆔 @Username: {badge(un)}", "callback_data": "/toggleVerify username"},
-            ],
-            [
-                {"text": f"🏷 Nickname: {badge(nk)}", "callback_data": "/toggleVerify nickname"},
-            ],
-            [
-                {"text": f"1️⃣ Captcha Code: {badge(cap)}", "callback_data": "/toggleVerify captcha"},
-            ],
-            [
-                {"text": f"2️⃣ Share Number: {badge(ph)}", "callback_data": "/toggleVerify phone"},
-            ],
-            [
-                {"text": f"3️⃣ Web IP Check: {badge(ip)}", "callback_data": "/toggleVerify ip"},
-            ],
-            [
-                {"text": "🛡️ Enable All 3", "callback_data": "/toggleVerify all_on"},
-                {"text": "🔓 Disable All 3", "callback_data": "/toggleVerify all_off"},
-            ],
-            [{"text": "⬅️ Back to Admin", "callback_data": "/admin back"}],
+    markup = reply_keyboard(
+        [
+            [f"🖼 Avatar: {badge(av)}", f"🆔 @Username: {badge(un)}"],
+            [f"🏷 Nickname: {badge(nk)}"],
+            [f"1️⃣ Captcha: {badge(cap)}", f"2️⃣ Phone: {badge(ph)}"],
+            [f"3️⃣ Web IP: {badge(ip)}"],
+            ["🛡️ Enable All 3", "🔓 Disable All 3"],
+            ["⬅️ Back to Admin", "← Menu"],
         ]
-    }
+    )
     return text, markup
 
 
@@ -130,14 +98,9 @@ async def handle_verify_settings(ctx: BotContext, *, edit: bool = True) -> None:
         return
     config = ctx.db.get_bot_config()
     text, markup = _render_verify_settings_payload(config)
-    if edit and ctx.is_callback and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+    )
 
 
 async def handle_toggle_verify(ctx: BotContext) -> None:

@@ -415,11 +415,12 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(ref_user["balance"], 10.0)
         self.assertEqual(len(ref_user["history"]), 2)
 
-        # Referral menu & list
-        self.post_update(cb_update(100, "/referral"))
+        # Referral menu & list (Reply Keyboard)
+        self.post_update(msg_update(100, "🔗 Invite", first_name="Ref", username="ref100"))
         self.assertIn("Invited: <b>1</b>", self.tg.sent_messages[-1]["text"])
-        self.post_update(cb_update(100, "/checkReferralList"))
-        self.assertIn("U201", self.tg.edited_messages[-1]["text"])
+        self.assertIn("keyboard", self.tg.sent_messages[-1]["reply_markup"])
+        self.post_update(msg_update(100, "👥 Recent Invites", first_name="Ref", username="ref100"))
+        self.assertIn("U201", self.tg.sent_messages[-1]["text"])
 
     def test_daily_bonus_history_and_cooldown(self) -> None:
         self.post_update(msg_update(300, "/start"))
@@ -461,24 +462,25 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(self.db.get_user(400)["wallet"], "alice@upi")
 
         # Profile shows points, referrals, wallet; History shows admin credit
-        self.post_update(cb_update(400, "/profile"))
+        self.post_update(msg_update(400, "💰 Balance"))
         self.assertIn("200 PTS", self.tg.sent_messages[-1]["text"])
-        self.post_update(cb_update(400, "/checkHistory"))
-        self.assertIn("Admin:", self.tg.edited_messages[-1]["text"])
+        self.post_update(msg_update(400, "🕒 Activity"))
+        self.assertIn("Admin:", self.tg.sent_messages[-1]["text"])
 
         # Withdraw amount below min rejected
         self.post_update(msg_update(400, "/withdraw"))
         self.post_update(msg_update(400, "10"))
         self.assertIn("Minimum withdrawal", self.tg.sent_messages[-1]["text"])
 
-        # Valid withdraw amount (75 PTS) -> Confirmation -> Confirm -> Locked Balance
+        # Valid withdraw amount (75 PTS) -> Reply Keyboard Confirmation -> Confirm -> Locked Balance
         self.post_update(msg_update(400, "/withdraw"))
         self.post_update(msg_update(400, "75"))
         confirm_msg = self.tg.sent_messages[-1]
         self.assertIn("Confirm Withdrawal", confirm_msg["text"])
-        wid1 = confirm_msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
+        self.assertIn("keyboard", confirm_msg["reply_markup"])
+        wid1 = self.db.get_user(400)["pending_state"]["wid"]
 
-        self.post_update(cb_update(400, f"/confirmWithdraw {wid1}"))
+        self.post_update(msg_update(400, "☑️ Confirm Withdrawal"))
         u400 = self.db.get_user(400)
         self.assertEqual(u400["balance"], 125.0)
         self.assertEqual(u400["locked_balance"], 75.0)
@@ -492,8 +494,8 @@ class ReferBotTests(unittest.TestCase):
         # Second withdrawal (100 PTS) -> Confirm -> Approve -> deducts locked, logs public payout
         self.post_update(msg_update(400, "/withdraw"))
         self.post_update(msg_update(400, "100"))
-        wid2 = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
-        self.post_update(cb_update(400, f"/confirmWithdraw {wid2}"))
+        wid2 = self.db.get_user(400)["pending_state"]["wid"]
+        self.post_update(msg_update(400, "☑️ Confirm Withdrawal"))
         self.post_update(cb_update(owner, f"/approve {wid2}", first_name="Owner"))
 
         u400 = self.db.get_user(400)
@@ -525,14 +527,15 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(500, "/unban"))
         self.post_update(msg_update(500, "600"))
 
-        # FAQs and Support -> Reply
-        self.post_update(cb_update(600, "/support"))
+        # FAQs and Support -> Reply (via Reply Keyboard)
+        self.post_update(msg_update(600, "💬 Support"))
         self.post_update(msg_update(600, "Help with payout", message_id=77))
         self.assertEqual(self.tg.copied_messages[-1]["chat_id"], owner)
-        self.post_update(cb_update(600, "/FAQs edit"))
-        self.assertIn("FAQs", self.tg.edited_messages[-1]["text"])
+        self.post_update(msg_update(600, "❓ FAQs"))
+        self.assertIn("FAQs", self.tg.sent_messages[-1]["text"])
+        self.assertIn("keyboard", self.tg.sent_messages[-1]["reply_markup"])
         self.post_update(cb_update(600, "/FAQs 0"))
-        self.assertIn("Answer:", self.tg.edited_messages[-1]["text"])
+        self.assertIn("Answer:", self.tg.sent_messages[-1]["text"])
 
         self.post_update(cb_update(owner, "/reply 600", first_name="Owner"))
         self.post_update(msg_update(owner, "Resolved!", message_id=88, first_name="Owner"))
@@ -577,8 +580,8 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(upd.status_code, 200)
 
         self.post_update(msg_update(900, "/start", first_name="Zoe"))
-        # Inline home menu uses the renamed dynamic button label
-        kb = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
+        # Persistent Reply Keyboard home menu uses the renamed dynamic button label
+        kb = self.tg.sent_messages[-1]["reply_markup"]["keyboard"]
         self.assertEqual(kb[0][0]["text"], "💰 My Points")
 
         # Clicking the renamed button routes to /profile and renders the custom template
@@ -588,9 +591,10 @@ class ReferBotTests(unittest.TestCase):
             "CUSTOM_POINTS Zoe: 5 CASH | PayPal Email: not set",
         )
 
-        # Custom FAQ renders cleanly
-        self.post_update(cb_update(900, "/FAQs 0"))
-        self.assertIn("Instant within 5 mins.", self.tg.edited_messages[-1]["text"])
+        # Custom FAQ renders cleanly via Reply Keyboard tap
+        self.post_update(msg_update(900, "❓ FAQs", first_name="Zoe"))
+        self.post_update(msg_update(900, "1. Payout speed?", first_name="Zoe"))
+        self.assertIn("Instant within 5 mins.", self.tg.sent_messages[-1]["text"])
 
     def test_web_admin_auth_and_magic_link(self) -> None:
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 401)
@@ -622,12 +626,12 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(users_res.status_code, 200)
         self.assertEqual(users_res.json()["users"][0]["balance"], 150.0)
 
-        self.post_update(cb_update(950, "/setwallet"))
+        self.post_update(msg_update(950, "/setwallet"))
         self.post_update(msg_update(950, "buyer@upi"))
         self.post_update(msg_update(950, "/withdraw"))
         self.post_update(msg_update(950, "80"))
-        wid = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
-        self.post_update(cb_update(950, f"/confirmWithdraw {wid}"))
+        wid = self.db.get_user(950)["pending_state"]["wid"]
+        self.post_update(msg_update(950, "☑️ Confirm Withdrawal"))
 
         self.assertEqual(self.db.get_user(950)["balance"], 70.0)
         self.assertEqual(self.db.get_user(950)["locked_balance"], 80.0)
@@ -1037,20 +1041,21 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(3001, "/profile", first_name="RealNick", username=None))
         self.assertIn("Profile Requirements Not Met", self.tg.sent_messages[-1]["text"])
 
-        # Admin Telegram inline toggles: single method vs all 3 at once
+        # Admin Telegram Reply Keyboard toggles: single method vs all 3 at once
         self.post_update(msg_update(owner, "/admin", first_name="Owner"))
-        self.post_update(cb_update(owner, "/verifySettings", first_name="Owner"))
-        self.assertIn("Verification &amp; Profile Gate", self.tg.edited_messages[-1]["text"])
+        self.post_update(msg_update(owner, "🛡️ Verification Settings", first_name="Owner"))
+        self.assertIn("Verification &amp; Profile Gate", self.tg.sent_messages[-1]["text"])
+        self.assertIn("keyboard", self.tg.sent_messages[-1]["reply_markup"])
 
-        # Toggle single Captcha ON
-        self.post_update(cb_update(owner, "/toggleVerify captcha", first_name="Owner"))
+        # Toggle single Captcha ON via Reply Keyboard button text
+        self.post_update(msg_update(owner, "1️⃣ Captcha: ❌ OFF", first_name="Owner"))
         cfg = self.db.get_bot_config()
         self.assertTrue(cfg["verify_captcha_enabled"])
         self.assertFalse(cfg["verify_phone_enabled"])
         self.assertFalse(cfg["verify_ip_enabled"])
 
-        # Enable all 3 verification methods at once -> new user MUST pass ALL 3 sequentially
-        self.post_update(cb_update(owner, "/toggleVerify all_on", first_name="Owner"))
+        # Enable all 3 verification methods at once via Reply Keyboard
+        self.post_update(msg_update(owner, "🛡️ Enable All 3", first_name="Owner"))
         cfg = self.db.get_bot_config()
         self.assertTrue(cfg["verify_captcha_enabled"])
         self.assertTrue(cfg["verify_phone_enabled"])
@@ -1099,11 +1104,11 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
         self.assertIn("Your Balance", self.tg.sent_messages[-1]["text"])
 
-        # /admin inline menu & Web Dashboard must not include a Broadcast button
+        # /admin Reply Keyboard menu & Web Dashboard must not include a Broadcast button
         self.post_update(msg_update(owner, "/admin", first_name="Owner"))
-        admin_kb = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
-        admin_cbs = [btn.get("callback_data") for row in admin_kb for btn in row]
-        self.assertNotIn("/broadcast", admin_cbs)
+        admin_kb = self.tg.sent_messages[-1]["reply_markup"]["keyboard"]
+        admin_labels = [btn.get("text", "") for row in admin_kb for btn in row]
+        self.assertFalse(any("Broadcast" in lbl for lbl in admin_labels))
         dash_html = self.client.get("/admin").text
         self.assertNotIn("sendBroadcast", dash_html)
 
@@ -1285,10 +1290,10 @@ class ReferBotTests(unittest.TestCase):
         self.assertIn("already linked", self.tg.sent_messages[-1]["text"])
 
         # User 5000 starts a 50 PTS withdrawal -> pending locks wallet & blocks 2nd withdrawal
-        self.post_update(msg_update(5000, "/withdraw", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "💸 Withdraw", first_name="Leader", username="leader5000"))
         self.post_update(msg_update(5000, "50", first_name="Leader", username="leader5000"))
-        wid = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
-        self.post_update(cb_update(5000, f"/confirmWithdraw {wid}", first_name="Leader", username="leader5000"))
+        wid = self.db.get_user(5000)["pending_state"]["wid"]
+        self.post_update(msg_update(5000, "☑️ Confirm Withdrawal", first_name="Leader", username="leader5000"))
 
         self.post_update(msg_update(5000, "/setwallet", first_name="Leader", username="leader5000"))
         self.assertIn("cannot change", self.tg.sent_messages[-1]["text"])
@@ -1316,9 +1321,22 @@ class ReferBotTests(unittest.TestCase):
             self.client.post(
                 "/verify-ip",
                 json={"token": tok_5002, "device_hash": "shared_fp_hash"},
-                headers={"x-forwarded-for": "10.0.50.1", "x-vercel-ip-country": "IN"},
+                headers={
+                    "x-forwarded-for": "10.0.50.1",
+                    "x-vercel-ip-country": "IN",
+                    "x-vercel-ip-country-region": "GJ",
+                    "x-vercel-ip-city": "Vadodara",
+                },
             ).status_code,
             200,
+        )
+        # Verify GeoIP2 region stored and returned in Admin Panel users API & summary
+        self.assertEqual(self.db.get_user(5002)["verified_region"], "Vadodara, GJ, IN")
+        users_geo = self.client.get("/api/admin/users?search=Vadodara")
+        self.assertEqual(users_geo.status_code, 200)
+        self.assertEqual(users_geo.json()["users"][0]["telegram_id"], 5002)
+        self.assertTrue(
+            any(r["region"] == "Vadodara, GJ, IN" for r in users_geo.json()["region_summary"])
         )
         self.tg.chat_members[("@audit_ch", 5003)] = "member"
         self.post_update(msg_update(5003, "/start", first_name="DevThree", username="devthree"))

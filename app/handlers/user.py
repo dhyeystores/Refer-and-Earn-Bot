@@ -10,6 +10,7 @@ from app.config import DEFAULT_COMMAND_TEXTS, DEFAULT_WELCOME_MESSAGE
 from app.db import utc_now
 from app.handlers.common import (
     BotContext,
+    build_main_reply_keyboard,
     check_required_channel,
     ensure_commands_synced,
     escape_html,
@@ -20,6 +21,7 @@ from app.handlers.common import (
     parse_int_arg,
     render_dynamic_text,
     render_template,
+    reply_keyboard,
     resolve_log_target,
     verify_membership_channels,
     verify_membership_for_user,
@@ -104,38 +106,8 @@ async def finalize_pending_referral_and_notify(
 async def handle_home_menu(
     ctx: BotContext, show_welcome: bool = False, edit: bool = False
 ) -> None:
-    """Send or edit a clean inline main menu card using dynamic button labels."""
+    """Send the Reply Keyboard main menu card using dynamic button labels."""
     config = ctx.db.get_bot_config()
-    texts = config.get("texts") or DEFAULT_COMMAND_TEXTS
-
-    def btn(key: str) -> str:
-        return str(texts.get(key) or DEFAULT_COMMAND_TEXTS[key])
-
-    inline_kb: list[list[dict[str, str]]] = [
-        [
-            {"text": btn("btn_profile"), "callback_data": "/profile"},
-            {"text": btn("btn_bonus"), "callback_data": "/bonus"},
-        ],
-        [
-            {"text": btn("btn_referral"), "callback_data": "/referral"},
-            {"text": btn("btn_withdraw"), "callback_data": "/withdraw"},
-        ],
-        [
-            {"text": btn("btn_support"), "callback_data": "/support"},
-            {"text": btn("btn_statistics"), "callback_data": "/statistics"},
-        ],
-    ]
-    engage_row: list[dict[str, str]] = []
-    if config.get("tasks_enabled", True):
-        engage_row.append({"text": btn("btn_tasks"), "callback_data": "/tasks"})
-    if config.get("promo_codes_enabled", True):
-        engage_row.append({"text": btn("btn_redeem"), "callback_data": "/redeem"})
-    if engage_row:
-        inline_kb.append(engage_row)
-    if config.get("leaderboard_enabled", True):
-        inline_kb.append([{"text": btn("btn_leaderboard"), "callback_data": "/top"}])
-    if ctx.db.is_user_admin(ctx.user_id):
-        inline_kb.append([{"text": btn("btn_admin_panel"), "callback_data": "/admin"}])
 
     if show_welcome:
         bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
@@ -161,15 +133,10 @@ async def handle_home_menu(
     else:
         text = render_dynamic_text(config, "txt_menu_welcome", ctx=ctx)
 
-    markup = {"inline_keyboard": inline_kb}
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
-        )
+    markup = build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id))
+    await ctx.tg.send_message(
+        ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+    )
 
 
 async def award_welcome_bonus_if_eligible(
@@ -334,31 +301,18 @@ async def handle_referral(ctx: BotContext, edit: bool = False) -> None:
     share_url = f"https://t.me/share/url?{urlencode({'url': ref_link, 'text': share_text})}"
 
     txt = render_dynamic_text(config, "txt_referral", ctx=ctx, ref_link=ref_link)
-    buttons: list[list[dict[str, Any]]] = [
-        [
-            {"text": "📤 Share Link", "url": share_url},
-            {"text": "👥 Recent Invites", "callback_data": "/checkReferralList"},
-        ],
-        [{"text": "← Menu", "callback_data": "/homeMenu back"}],
-    ]
+    txt += f'\n\n📤 <a href="{escape_html(share_url)}">Share Invite Link</a>'
+    rows: list[list[str]] = [["👥 Recent Invites", "🏆 Leaderboard"], ["← Menu"]]
     if config.get("video_rewards_enabled"):
-        buttons.insert(1, [{"text": "🎬 Video Rewards", "callback_data": "/getvideo"}])
+        rows.insert(1, ["🎬 Video Rewards"])
 
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id,
-            ctx.message_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup={"inline_keyboard": buttons},
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup={"inline_keyboard": buttons},
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        txt,
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+        reply_markup=reply_keyboard(rows),
+    )
 
 
 async def handle_check_referral_list(ctx: BotContext) -> None:
@@ -382,25 +336,15 @@ async def handle_check_referral_list(ctx: BotContext) -> None:
     txt = render_dynamic_text(
         config, "txt_referral_list", ctx=ctx, referral_list=list_txt
     )
-    markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/referral back"}]]}
+    markup = reply_keyboard([["🔗 Invite", "← Menu"]])
 
-    if ctx.is_callback and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id,
-            ctx.message_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-            disable_web_page_preview=True,
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            txt,
-            parse_mode="HTML",
-            reply_markup=markup,
-            disable_web_page_preview=True,
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        txt,
+        parse_mode="HTML",
+        reply_markup=markup,
+        disable_web_page_preview=True,
+    )
 
 
 async def handle_bonus(ctx: BotContext) -> None:
@@ -471,7 +415,7 @@ async def handle_bonus(ctx: BotContext) -> None:
         ctx.chat_id,
         msg_txt,
         parse_mode="HTML",
-        reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
     )
 
     public_raw = str(config.get("public_log_channel") or "").strip() or str(

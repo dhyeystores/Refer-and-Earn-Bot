@@ -6,6 +6,7 @@ from typing import Any
 
 from app.handlers.common import (
     BotContext,
+    build_main_reply_keyboard,
     escape_html,
     format_num,
     get_admin_log_target,
@@ -13,6 +14,7 @@ from app.handlers.common import (
     parse_int_arg,
     render_dynamic_text,
     render_template,
+    reply_keyboard,
     require_admin,
 )
 
@@ -22,23 +24,11 @@ async def handle_report_prompt(ctx: BotContext, edit: bool = False) -> None:
     config = ctx.db.get_bot_config()
     ctx.db.set_user_state(ctx.user_id, {"command": "/report"})
     txt = render_dynamic_text(config, "txt_support_prompt", ctx=ctx)
-    markup = {
-        "inline_keyboard": [
-            [
-                {"text": "❓ FAQs", "callback_data": "/FAQs edit"},
-                {"text": "← Menu", "callback_data": "/homeMenu back"},
-            ]
-        ]
-    }
+    markup = reply_keyboard([["❓ FAQs", "⛔ Cancel"], ["← Menu"]])
 
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, txt, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
-        )
+    await ctx.tg.send_message(
+        ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
+    )
 
 
 async def handle_report_reply(ctx: BotContext) -> None:
@@ -68,6 +58,7 @@ async def handle_report_reply(ctx: BotContext) -> None:
         ctx.chat_id,
         render_dynamic_text(config, "txt_support_sent", ctx=ctx),
         parse_mode="HTML",
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
     )
 
 
@@ -97,33 +88,22 @@ async def handle_faqs(ctx: BotContext) -> None:
                 min_withdraw=format_num(float(config.get("min_withdraw", 50.0))),
             )
             txt = f"<b>Frequently Asked Questions (FAQs)</b>\n\n➡️ <b>{q}</b>\n\n<b>Answer:</b> {a}"
-            markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/FAQs edit"}]]}
-            if ctx.is_callback and ctx.message_id:
-                await ctx.tg.edit_message_text(
-                    ctx.chat_id, ctx.message_id, txt, parse_mode="HTML", reply_markup=markup
-                )
-            else:
-                await ctx.tg.send_message(
-                    ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
-                )
+            markup = reply_keyboard([["❓ FAQs", "← Menu"]])
+            await ctx.tg.send_message(
+                ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
+            )
             return
 
-    buttons = [
-        [{"text": f"{i + 1}. {f.get('question', '')}", "callback_data": f"/FAQs {i}"}]
+    kb_rows = [
+        [f"{i + 1}. {f.get('question', '')}"]
         for i, f in enumerate(faqs)
     ]
-    buttons.append([{"text": "← Back", "callback_data": "/support edit"}])
-    txt = "<b>FAQs</b>"
-    markup = {"inline_keyboard": buttons}
-
-    if arg == "edit" and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, txt, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
-        )
+    kb_rows.append(["💬 Support", "← Menu"])
+    txt = "<b>FAQs</b>\n\nSelect a question below:"
+    markup = reply_keyboard(kb_rows)
+    await ctx.tg.send_message(
+        ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
+    )
 
 
 async def handle_reply_command(ctx: BotContext) -> None:

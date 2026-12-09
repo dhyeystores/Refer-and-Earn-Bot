@@ -10,6 +10,7 @@ from app.db import BotDatabase
 from app.handlers import admin, engage, support, user, verify, wallet
 from app.handlers.common import (
     BotContext,
+    build_main_reply_keyboard,
     check_required_channel,
     escape_html,
     render_dynamic_text,
@@ -53,20 +54,78 @@ def _parse_command(raw_text: str, config: dict[str, Any]) -> tuple[str, str]:
         return _CALLBACK_ALIASES[lower], ""
 
     texts = config.get("texts") if isinstance(config.get("texts"), dict) else {}
+    coin_name = str(config.get("coin_name") or "PTS").strip().lower()
     button_map = {
-        str(texts.get("btn_profile") or DEFAULT_COMMAND_TEXTS["btn_profile"]).strip().lower(): "/profile",
-        str(texts.get("btn_bonus") or DEFAULT_COMMAND_TEXTS["btn_bonus"]).strip().lower(): "/bonus",
-        str(texts.get("btn_referral") or DEFAULT_COMMAND_TEXTS["btn_referral"]).strip().lower(): "/referral",
-        str(texts.get("btn_withdraw") or DEFAULT_COMMAND_TEXTS["btn_withdraw"]).strip().lower(): "/withdraw",
-        str(texts.get("btn_support") or DEFAULT_COMMAND_TEXTS["btn_support"]).strip().lower(): "/support",
-        str(texts.get("btn_statistics") or DEFAULT_COMMAND_TEXTS["btn_statistics"]).strip().lower(): "/statistics",
-        str(texts.get("btn_leaderboard") or DEFAULT_COMMAND_TEXTS["btn_leaderboard"]).strip().lower(): "/top",
-        str(texts.get("btn_tasks") or DEFAULT_COMMAND_TEXTS["btn_tasks"]).strip().lower(): "/tasks",
-        str(texts.get("btn_redeem") or DEFAULT_COMMAND_TEXTS["btn_redeem"]).strip().lower(): "/redeem",
-        str(texts.get("btn_admin_panel") or DEFAULT_COMMAND_TEXTS["btn_admin_panel"]).strip().lower(): "/admin",
+        str(texts.get("btn_profile") or DEFAULT_COMMAND_TEXTS["btn_profile"]).strip().lower(): ("/profile", ""),
+        str(texts.get("btn_bonus") or DEFAULT_COMMAND_TEXTS["btn_bonus"]).strip().lower(): ("/bonus", ""),
+        str(texts.get("btn_referral") or DEFAULT_COMMAND_TEXTS["btn_referral"]).strip().lower(): ("/referral", ""),
+        str(texts.get("btn_withdraw") or DEFAULT_COMMAND_TEXTS["btn_withdraw"]).strip().lower(): ("/withdraw", ""),
+        str(texts.get("btn_support") or DEFAULT_COMMAND_TEXTS["btn_support"]).strip().lower(): ("/support", ""),
+        str(texts.get("btn_statistics") or DEFAULT_COMMAND_TEXTS["btn_statistics"]).strip().lower(): ("/statistics", ""),
+        str(texts.get("btn_leaderboard") or DEFAULT_COMMAND_TEXTS["btn_leaderboard"]).strip().lower(): ("/top", ""),
+        str(texts.get("btn_tasks") or DEFAULT_COMMAND_TEXTS["btn_tasks"]).strip().lower(): ("/tasks", ""),
+        str(texts.get("btn_redeem") or DEFAULT_COMMAND_TEXTS["btn_redeem"]).strip().lower(): ("/redeem", ""),
+        str(texts.get("btn_admin_panel") or DEFAULT_COMMAND_TEXTS["btn_admin_panel"]).strip().lower(): ("/admin", ""),
+        # Sub-menu & action Reply Keyboard labels
+        "← menu": ("/homeMenu", ""),
+        "← main menu": ("/homeMenu", ""),
+        "💳 set wallet": ("/setwallet", ""),
+        "💳 change wallet": ("/setwallet", ""),
+        "🏦 set wallet address": ("/setwallet", ""),
+        "🕒 activity": ("/checkHistory", ""),
+        "👥 recent invites": ("/checkReferralList", ""),
+        "🏆 leaderboard": ("/top", ""),
+        "🔗 invite": ("/referral", ""),
+        "💰 balance": ("/profile", ""),
+        "💸 withdraw": ("/withdraw", ""),
+        "🎬 video rewards": ("/getvideo", ""),
+        "☑️ confirm withdrawal": ("/confirmWithdraw", ""),
+        "❌ cancel withdrawal": ("/cancelWithdraw", ""),
+        "❓ faqs": ("/FAQs", ""),
+        "← back to support": ("/support", ""),
+        "💬 support": ("/support", ""),
+        "✅ check profile": ("/checkProfile", ""),
+        "🔄 new code": ("/newcaptcha", ""),
+        "🌐 open web admin panel": ("/panel", ""),
+        "🛡️ verification settings": ("/verifySettings", ""),
+        "⚠️ ban user": ("/ban", ""),
+        "🔓 unban user": ("/unban", ""),
+        f"🕹️ change {coin_name} balance": ("/ChangeBal", ""),
+        "💼 check user wallet": ("/FindUserBal", ""),
+        "📤 message user": ("/contactuser", ""),
+        "🕒 pending withdrawals": ("/pending", ""),
+        "🎁 update bonus": ("/ChangeBonus", ""),
+        "📢 update refer bonus": ("/ReferBonus", ""),
+        "💰 set min withdraw": ("/MinWith", ""),
+        "➕ add admin": ("/AddAdmin", ""),
+        "➖ remove admin": ("/RemoveAdmin", ""),
+        "🛡️ enable all 3": ("/toggleVerify", "all_on"),
+        "🔓 disable all 3": ("/toggleVerify", "all_off"),
+        "⬅️ back to admin": ("/admin", ""),
     }
     if lower in button_map:
-        return button_map[lower], ""
+        return button_map[lower]
+
+    toggle_prefixes = {
+        "🖼 avatar:": "avatar",
+        "🆔 @username:": "username",
+        "🏷 nickname:": "nickname",
+        "1️⃣ captcha:": "captcha",
+        "2️⃣ phone:": "phone",
+        "3️⃣ web ip:": "ip",
+    }
+    for prefix, arg_val in toggle_prefixes.items():
+        if lower.startswith(prefix):
+            return "/toggleVerify", arg_val
+
+    if lower.startswith("✅ claim:"):
+        task_title = stripped.split(":", 1)[1].strip()
+        return "/claimTask", task_title
+
+    faqs = list(config.get("faqs") or [])
+    for idx, f in enumerate(faqs):
+        if isinstance(f, dict) and lower == f"{idx + 1}. {str(f.get('question') or '').strip()}".lower():
+            return "/FAQs", str(idx)
 
     parts = stripped.split(maxsplit=1)
     cmd = parts[0]
@@ -329,6 +388,7 @@ async def process_update(
                 ctx.chat_id,
                 render_dynamic_text(config, "txt_cancelled", ctx=ctx),
                 parse_mode="HTML",
+                reply_markup=build_main_reply_keyboard(config, is_admin),
             )
             return
 
@@ -337,6 +397,12 @@ async def process_update(
             return
 
         if not is_callback and pending_state and cmd.startswith("/"):
+            if (
+                cmd in {"/confirmWithdraw", "/cancelWithdraw"}
+                and not ctx.args
+                and pending_cmd == "/confirmWithdrawPending"
+            ):
+                ctx.args = str(pending_state.get("wid") or "")
             db.set_user_state(ctx.user_id, None)
 
         if cmd:

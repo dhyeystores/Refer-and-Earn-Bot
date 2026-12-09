@@ -135,6 +135,47 @@ def render_dynamic_text(
     return render_template(template, **values)
 
 
+def reply_keyboard(
+    rows: list[list[str]], *, one_time: bool = False
+) -> dict[str, Any]:
+    """Build a Telegram ReplyKeyboardMarkup from rows of button labels."""
+    markup: dict[str, Any] = {
+        "keyboard": [[{"text": label} for label in row] for row in rows if row],
+        "resize_keyboard": True,
+    }
+    if one_time:
+        markup["one_time_keyboard"] = True
+    return markup
+
+
+def build_main_reply_keyboard(
+    config: dict[str, Any], is_admin: bool = False
+) -> dict[str, Any]:
+    """Build the persistent main Reply Keyboard menu using dynamic button labels."""
+    texts = config.get("texts") if isinstance(config.get("texts"), dict) else {}
+
+    def btn(key: str) -> str:
+        return str(texts.get(key) or DEFAULT_COMMAND_TEXTS[key])
+
+    rows: list[list[str]] = [
+        [btn("btn_profile"), btn("btn_bonus")],
+        [btn("btn_referral"), btn("btn_withdraw")],
+    ]
+    engage_row: list[str] = []
+    if config.get("tasks_enabled", True):
+        engage_row.append(btn("btn_tasks"))
+    if config.get("promo_codes_enabled", True):
+        engage_row.append(btn("btn_redeem"))
+    if engage_row:
+        rows.append(engage_row)
+    if config.get("leaderboard_enabled", True):
+        rows.append([btn("btn_leaderboard")])
+    rows.append([btn("btn_support"), btn("btn_statistics")])
+    if is_admin:
+        rows.append([btn("btn_admin_panel")])
+    return reply_keyboard(rows)
+
+
 def parse_int_arg(raw: str) -> int | None:
     """Parse a Telegram numeric ID from user input."""
     cleaned = raw.strip()

@@ -7,10 +7,12 @@ from typing import Any
 from app.db import utc_now
 from app.handlers.common import (
     BotContext,
+    build_main_reply_keyboard,
     escape_html,
     format_num,
     format_user_link,
     render_dynamic_text,
+    reply_keyboard,
 )
 
 
@@ -47,7 +49,7 @@ async def handle_leaderboard(ctx: BotContext) -> None:
         txt,
         parse_mode="HTML",
         disable_web_page_preview=True,
-        reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
     )
 
 
@@ -80,7 +82,7 @@ async def _process_redeem_code(ctx: BotContext, config: dict[str, Any], raw_code
             balance=format_num(new_bal),
         ),
         parse_mode="HTML",
-        reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
+        reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
     )
 
 
@@ -101,6 +103,7 @@ async def handle_redeem(ctx: BotContext) -> None:
         ctx.chat_id,
         render_dynamic_text(config, "txt_redeem_prompt", ctx=ctx),
         parse_mode="HTML",
+        reply_markup=reply_keyboard([["⛔ Cancel"]]),
     )
 
 
@@ -125,14 +128,14 @@ async def handle_tasks(ctx: BotContext) -> None:
             ctx.chat_id,
             render_dynamic_text(config, "txt_tasks_empty", ctx=ctx),
             parse_mode="HTML",
-            reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
+            reply_markup=build_main_reply_keyboard(config, ctx.db.is_user_admin(ctx.user_id)),
         )
         return
 
     completed = ctx.db.get_completed_task_ids(ctx.user_id)
     coin_name = escape_html(config.get("coin_name") or "PTS")
     lines = [render_dynamic_text(config, "txt_tasks_list", ctx=ctx), ""]
-    buttons: list[list[dict[str, str]]] = []
+    kb_rows: list[list[str]] = []
 
     for idx, t in enumerate(tasks, start=1):
         tid = str(t.get("id") or f"task_{idx}")
@@ -145,21 +148,19 @@ async def handle_tasks(ctx: BotContext) -> None:
         lines.append(f"{idx}. <b>{escape_html(title)}</b> — {status}")
         if desc:
             lines.append(f"   <i>{escape_html(desc)}</i>")
+        if url and not done:
+            lines.append(f'   🔗 <a href="{escape_html(url)}">Open Task Link</a>')
 
         if not done:
-            row: list[dict[str, str]] = []
-            if url:
-                row.append({"text": f"🔗 {title[:18]}", "url": url})
-            row.append({"text": f"✅ Claim #{idx}", "callback_data": f"/claimTask {tid}"})
-            buttons.append(row)
+            kb_rows.append([f"✅ Claim: {title}"])
 
-    buttons.append([{"text": "← Menu", "callback_data": "/homeMenu back"}])
+    kb_rows.append(["← Menu"])
     await ctx.tg.send_message(
         ctx.chat_id,
         "\n".join(lines),
         parse_mode="HTML",
         disable_web_page_preview=True,
-        reply_markup={"inline_keyboard": buttons},
+        reply_markup=reply_keyboard(kb_rows),
     )
 
 
@@ -169,13 +170,25 @@ async def handle_claim_task(ctx: BotContext) -> None:
     if not config.get("tasks_enabled", True):
         return
 
-    tid = ctx.args.strip()
+    arg = ctx.args.strip()
     tasks: list[dict[str, Any]] = list(config.get("tasks") or [])
-    task = next((t for t in tasks if isinstance(t, dict) and str(t.get("id")) == tid), None)
+    task = next(
+        (
+            t
+            for t in tasks
+            if isinstance(t, dict)
+            and (str(t.get("id")) == arg or str(t.get("title") or "").strip().lower() == arg.lower())
+        ),
+        None,
+    )
     if not task or not task.get("active", True):
         if ctx.callback_query_id:
             await ctx.tg.answer_callback_query(ctx.callback_query_id, "Task not available.", show_alert=True)
+        else:
+            await ctx.tg.send_message(ctx.chat_id, "Task not available.")
         return
+
+    tid = str(task.get("id") or "")
 
     check_chat = str(task.get("check_chat_id") or "").strip()
     if check_chat:

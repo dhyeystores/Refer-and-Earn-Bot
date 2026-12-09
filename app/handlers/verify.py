@@ -7,7 +7,7 @@ import secrets
 from typing import Any
 
 from app.auth import create_ip_verify_token
-from app.handlers.common import BotContext, render_dynamic_text
+from app.handlers.common import BotContext, render_dynamic_text, reply_keyboard
 
 _CAPTCHA_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -94,11 +94,7 @@ async def check_account_profile(
         ctx=ctx,
         profile_checks="\n".join(lines),
     )
-    markup = {
-        "inline_keyboard": [
-            [{"text": "✅ Check Again", "callback_data": "/checkProfile"}]
-        ]
-    }
+    markup = reply_keyboard([["✅ Check Profile"]])
     await ctx.tg.send_message(
         ctx.chat_id, msg, parse_mode="HTML", reply_markup=markup
     )
@@ -106,7 +102,7 @@ async def check_account_profile(
 
 
 async def handle_check_profile(ctx: BotContext) -> None:
-    """Re-verify avatar, username, and nickname when user taps '✅ Check Again'."""
+    """Re-verify avatar, username, and nickname when user taps '✅ Check Profile'."""
     config = ctx.db.get_bot_config()
     ok, _ = await evaluate_account_profile(ctx, config)
     if not ok:
@@ -116,6 +112,8 @@ async def handle_check_profile(ctx: BotContext) -> None:
                 "Please set your required Profile Photo / @Username / Nickname first.",
                 show_alert=True,
             )
+        else:
+            await check_account_profile(ctx, config)
         return
 
     if ctx.callback_query_id:
@@ -173,15 +171,10 @@ async def _send_captcha_prompt(
     )
     txt = render_dynamic_text(config, key, ctx=ctx, captcha_code=code)
     txt += _verification_step_footer(config, "captcha")
-    markup = {"inline_keyboard": [[{"text": "🔄 New Code", "callback_data": "/newCaptcha"}]]}
-    if edit and ctx.message_id:
-        await ctx.tg.edit_message_text(
-            ctx.chat_id, ctx.message_id, txt, parse_mode="HTML", reply_markup=markup
-        )
-    else:
-        await ctx.tg.send_message(
-            ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
-        )
+    markup = reply_keyboard([["🔄 New Code"]])
+    await ctx.tg.send_message(
+        ctx.chat_id, txt, parse_mode="HTML", reply_markup=markup
+    )
 
 
 async def _send_phone_prompt(ctx: BotContext, config: dict[str, Any]) -> None:
@@ -373,12 +366,15 @@ async def handle_check_verify(ctx: BotContext) -> None:
     ctx.user_doc = user
 
     if config.get("verify_ip_enabled") and not user.get("ip_verified"):
+        pending_msg = render_dynamic_text(config, "txt_verify_ip_pending", ctx=ctx)
         if ctx.callback_query_id:
             await ctx.tg.answer_callback_query(
                 ctx.callback_query_id,
-                render_dynamic_text(config, "txt_verify_ip_pending", ctx=ctx),
+                pending_msg,
                 show_alert=True,
             )
+        else:
+            await ctx.tg.send_message(ctx.chat_id, pending_msg)
         return
 
     if ctx.callback_query_id:
