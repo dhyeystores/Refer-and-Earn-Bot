@@ -158,7 +158,7 @@ def build_main_reply_keyboard(
         return str(texts.get(key) or DEFAULT_COMMAND_TEXTS[key])
 
     rows: list[list[str]] = [
-        [btn("btn_profile"), btn("btn_bonus")],
+        [btn("btn_profile")],
         [btn("btn_referral"), btn("btn_withdraw")],
     ]
     engage_row: list[str] = []

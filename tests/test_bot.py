@@ -1584,6 +1584,26 @@ class ReferBotTests(unittest.TestCase):
         self.assertTrue(any("already used" in m["text"] for m in self.tg.sent_messages))
         self.assertEqual(float(self.db.get_user(6001)["balance"]), 10.0)
 
+    def test_bonus_removed_from_menu_and_mobile_dashboard(self) -> None:
+        self.tg.sent_messages.clear()
+        self.post_update(msg_update(6101, "/start", first_name="MobileUser", username="mobile6101"))
+        kb_msgs = [
+            m for m in self.tg.sent_messages
+            if isinstance(m.get("reply_markup"), dict) and "keyboard" in m["reply_markup"]
+        ]
+        self.assertTrue(kb_msgs)
+        all_buttons = [
+            btn["text"] if isinstance(btn, dict) else btn
+            for row in kb_msgs[-1]["reply_markup"]["keyboard"]
+            for btn in row
+        ]
+        self.assertNotIn("🎁 Bonus", all_buttons)
+        self.assertIn("💰 Balance", all_buttons)
+
+        dash_html = self.client.get("/admin").text
+        self.assertIn("@media (max-width: 640px)", dash_html)
+        self.assertIn("mobile-only", dash_html)
+
 
 if __name__ == "__main__":
     unittest.main()
