@@ -531,13 +531,14 @@
             <div>
               <div class="field"><label>Reward (Points)</label><input type="number" step="0.1" id="promoRewardInput" value="10" /></div>
               <div class="field"><label>Expires In Hours (0=never)</label><input type="number" min="0" step="1" id="promoExpiresInput" value="0" /></div>
+              <div class="field"><label>Restrict to User ID (Optional, blank = any user)</label><input type="number" min="1" id="promoAllowedUserInput" placeholder="e.g. 1123135015" /></div>
             </div>
           </div>
           <button class="btn btn-sm" type="button" onclick="createPromoCode()">➕ Create Promo Code(s)</button>
           <div id="promoFeedback" class="hint" style="margin-top:10px"></div>
           <div class="table-wrap" style="margin-top:14px">
             <table>
-              <thead><tr><th>Code</th><th>Reward</th><th>Redemptions</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Code</th><th>Reward</th><th>Allowed User</th><th>Redemptions</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="promoCodesBody"></tbody>
             </table>
           </div>
@@ -663,6 +664,7 @@
       txt_redeem_prompt: "/redeem Prompt Text",
       txt_redeem_success: "/redeem Success Text",
       txt_redeem_invalid: "/redeem Invalid or Used Error",
+      txt_redeem_not_allowed: "/redeem Restricted User Error",
       txt_tasks_list: "/tasks Header Text",
       txt_tasks_empty: "/tasks Empty Text",
       txt_task_claimed: "/tasks Reward Claimed Text",
@@ -1419,13 +1421,14 @@
         const tbody = document.getElementById("promoCodesBody");
         const coin = esc(currentConfig.coin_name || "PTS");
         if (!data.promo_codes.length) {
-          tbody.innerHTML = `<tr><td colspan="5" class="hint">No promo codes yet.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" class="hint">No promo codes yet.</td></tr>`;
           return;
         }
         tbody.innerHTML = data.promo_codes.map(c => `
           <tr>
             <td><code>${esc(c.code)}</code></td>
             <td><b>${esc(c.reward)} ${coin}</b></td>
+            <td>${c.allowed_user_id ? `<code>${esc(c.allowed_user_id)}</code>` : `<span class="hint">All Users</span>`}</td>
             <td>${esc(c.used_count)}</td>
             <td><span class="badge ${c.active ? 'badge-ok' : 'badge-warn'}">${c.active ? 'Active' : 'Paused'}</span></td>
             <td>
@@ -1444,14 +1447,17 @@
       const code = document.getElementById("promoCodeInput").value.trim();
       const reward = Number(document.getElementById("promoRewardInput").value || 0);
       const expires_hours = Number(document.getElementById("promoExpiresInput").value || 0);
+      const allowedRaw = document.getElementById("promoAllowedUserInput").value.trim();
+      const allowed_user_id = allowedRaw ? Number(allowedRaw) : null;
       const fb = document.getElementById("promoFeedback");
       if (!code || reward <= 0) return showToast("Enter at least one code & positive reward.");
       try {
         const res = await api("/api/admin/promo-codes", {
           method: "POST",
-          body: JSON.stringify({ code, reward, expires_hours }),
+          body: JSON.stringify({ code, reward, expires_hours, allowed_user_id }),
         });
         document.getElementById("promoCodeInput").value = "";
+        document.getElementById("promoAllowedUserInput").value = "";
         const msgs = [`Created ${res.created_count}: ${(res.created || []).map(c => c.code).join(", ")}`];
         if (res.duplicates && res.duplicates.length) msgs.push(`Skipped duplicates: ${res.duplicates.join(", ")}`);
         if (res.invalid && res.invalid.length) msgs.push(`Invalid: ${res.invalid.join(", ")}`);

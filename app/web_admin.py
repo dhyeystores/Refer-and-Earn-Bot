@@ -228,6 +228,7 @@ class PromoCreatePayload(BaseModel):
     code: str = Field(min_length=1)
     reward: float = Field(gt=0)
     expires_hours: float = Field(default=0.0, ge=0.0)
+    allowed_user_id: int | None = Field(default=None, ge=1)
 
 
 class BulkChannelsPayload(BaseModel):
@@ -983,6 +984,7 @@ async def admin_create_promo_code(
         payload.code,
         payload.reward,
         expires_hours=payload.expires_hours,
+        allowed_user_id=payload.allowed_user_id,
     )
     created = [_serialize_doc(c) for c in result["created"]]
     duplicates = result["duplicates"]

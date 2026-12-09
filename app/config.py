@@ -253,6 +253,7 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
         "Balance: <b>{balance} {coin_name}</b>"
     ),
     "txt_redeem_invalid": "❌ Invalid, expired, fully claimed, or already used promo code.",
+    "txt_redeem_not_allowed": "⛔ This promo code is reserved for another user.",
     "txt_tasks_list": (
         "📋 <b>Available Tasks &amp; Offers</b>\n\n"
         "Complete tasks below to earn extra <b>{coin_name}</b>:"

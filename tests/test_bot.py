@@ -1544,6 +1544,46 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(len(web_chk.json()["valid"]), 1)
         self.assertEqual(len(web_chk.json()["invalid"]), 1)
 
+    def test_user_restricted_promo_code(self) -> None:
+        self._authenticate_dashboard()
+
+        # Create a promo code restricted to user 6001 via Web Admin API
+        res = self.client.post(
+            "/api/admin/promo-codes",
+            json={
+                "code": "VIP6001",
+                "reward": 5.0,
+                "expires_hours": 0,
+                "allowed_user_id": 6001,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["created_count"], 1)
+        self.assertEqual(body["created"][0]["allowed_user_id"], 6001)
+
+        # Register user 6002 and user 6001 with valid profile (>= 2 char nickname, username, avatar)
+        for uid in (6002, 6001):
+            self.post_update(msg_update(uid, "/start", first_name=f"User{uid}", username=f"user{uid}"))
+
+        # User 6002 tries to redeem VIP6001 -> rejected without consuming
+        self.tg.sent_messages.clear()
+        self.post_update(msg_update(6002, "/redeem VIP6001", first_name="User6002", username="user6002"))
+        self.assertTrue(any("reserved for another user" in m["text"] for m in self.tg.sent_messages))
+        self.assertEqual(float(self.db.get_user(6002)["balance"]), 5.0)
+
+        # User 6001 redeems VIP6001 -> succeeds once
+        self.tg.sent_messages.clear()
+        self.post_update(msg_update(6001, "/redeem VIP6001", first_name="User6001", username="user6001"))
+        self.assertTrue(any("VIP6001" in m["text"] and "5" in m["text"] for m in self.tg.sent_messages))
+        self.assertEqual(float(self.db.get_user(6001)["balance"]), 10.0)
+
+        # User 6001 tries to redeem VIP6001 a second time -> rejected as already used
+        self.tg.sent_messages.clear()
+        self.post_update(msg_update(6001, "/redeem VIP6001", first_name="User6001", username="user6001"))
+        self.assertTrue(any("already used" in m["text"] for m in self.tg.sent_messages))
+        self.assertEqual(float(self.db.get_user(6001)["balance"]), 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

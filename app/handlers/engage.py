@@ -55,11 +55,12 @@ async def handle_leaderboard(ctx: BotContext) -> None:
 
 async def _process_redeem_code(ctx: BotContext, config: dict[str, Any], raw_code: str) -> None:
     code = raw_code.strip().upper()
-    ok, _reason, reward, new_bal = ctx.db.redeem_promo_code(ctx.user_id, code)
+    ok, reason, reward, new_bal = ctx.db.redeem_promo_code(ctx.user_id, code)
     if not ok:
+        err_key = "txt_redeem_not_allowed" if reason == "not_allowed" else "txt_redeem_invalid"
         await ctx.tg.send_message(
             ctx.chat_id,
-            render_dynamic_text(config, "txt_redeem_invalid", ctx=ctx, promo_code=escape_html(code)),
+            render_dynamic_text(config, err_key, ctx=ctx, promo_code=escape_html(code)),
             parse_mode="HTML",
         )
         return

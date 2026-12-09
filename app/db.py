@@ -1108,6 +1108,7 @@ class BotDatabase:
         code: str,
         reward: float,
         expires_hours: float = 0.0,
+        allowed_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Create a new promo / gift code in MongoDB (no max_uses cap; 1x per user)."""
         cleaned = code.strip().upper()
@@ -1120,6 +1121,7 @@ class BotDatabase:
         doc = {
             "code": cleaned,
             "reward": round(max(0.0, float(reward)), 4),
+            "allowed_user_id": int(allowed_user_id) if allowed_user_id else None,
             "used_count": 0,
             "active": True,
             "expires_at": expires_at,
@@ -1133,6 +1135,7 @@ class BotDatabase:
         raw_codes: str,
         reward: float,
         expires_hours: float = 0.0,
+        allowed_user_id: int | None = None,
     ) -> dict[str, Any]:
         """Create multiple promo codes from newline-separated input with duplicate/format checks."""
         created: list[dict[str, Any]] = []
@@ -1153,7 +1156,10 @@ class BotDatabase:
             seen_in_batch.add(cleaned)
             try:
                 doc = self.create_promo_code(
-                    cleaned, reward, expires_hours=expires_hours
+                    cleaned,
+                    reward,
+                    expires_hours=expires_hours,
+                    allowed_user_id=allowed_user_id,
                 )
                 created.append(doc)
             except DuplicateKeyError:
@@ -1206,6 +1212,10 @@ class BotDatabase:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
             if current_time > expires_at:
                 return False, "expired", 0.0, 0.0
+
+        target_uid = promo.get("allowed_user_id")
+        if target_uid is not None and int(target_uid) != int(user_id):
+            return False, "not_allowed", 0.0, 0.0
 
         try:
             self.promo_claims.insert_one(
