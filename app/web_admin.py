@@ -32,6 +32,7 @@ from app.handlers.common import (
     format_inr,
     format_num,
     normalize_bot_commands,
+    normalize_membership_channels,
     render_dynamic_text,
 )
 from app.telegram import TelegramClient
@@ -60,6 +61,7 @@ EDITABLE_CONFIG_KEYS = {
     "protect_video_content",
     "video_links",
     "membership_channels",
+    "force_sub_enabled",
     "required_channel",
     "private_log_channel",
     "public_log_channel",
@@ -403,13 +405,11 @@ async def admin_update_settings(
             cleaned_links.sort(key=lambda x: x["required"])
             updates["video_links"] = cleaned_links
         elif key == "membership_channels":
-            if isinstance(val, str):
-                raw_items = [x.strip() for x in val.replace("\n", ",").split(",")]
-            elif isinstance(val, list):
-                raw_items = [str(x).strip() for x in val]
-            else:
-                raise HTTPException(status_code=400, detail="membership_channels must be a list")
-            updates["membership_channels"] = [x for x in raw_items if x]
+            if not isinstance(val, (str, list)):
+                raise HTTPException(
+                    status_code=400, detail="membership_channels must be a list or string"
+                )
+            updates["membership_channels"] = normalize_membership_channels(val)
             updates["required_channel"] = ""
         elif key == "texts":
             if not isinstance(val, dict):
@@ -457,6 +457,7 @@ async def admin_update_settings(
             "video_rewards_enabled",
             "protect_video_content",
             "do_log_bonus",
+            "force_sub_enabled",
             "auto_sync_commands",
             "verify_captcha_enabled",
             "verify_phone_enabled",

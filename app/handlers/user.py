@@ -196,7 +196,7 @@ async def handle_joined(ctx: BotContext) -> None:
         if ctx.callback_query_id:
             await ctx.tg.answer_callback_query(
                 ctx.callback_query_id,
-                "Please join all channels first: " + ", ".join(unjoined),
+                "Please join first: " + ", ".join(e["title"] for e in unjoined),
                 show_alert=True,
             )
         return

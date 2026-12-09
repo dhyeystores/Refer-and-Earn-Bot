@@ -243,6 +243,7 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "protect_video_content": True,
     "video_links": DEFAULT_VIDEO_LINKS,
     "membership_channels": [],
+    "force_sub_enabled": True,
     "required_channel": "",
     "private_log_channel": "",
     "public_log_channel": "",

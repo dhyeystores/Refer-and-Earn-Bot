@@ -86,11 +86,25 @@ class BotDatabase:
         merged["texts"] = texts
 
         # Backwards compatibility: include legacy required_channel in membership_channels
-        channels = list(merged.get("membership_channels") or [])
+        raw_channels = list(merged.get("membership_channels") or [])
+        normalized_channels: list[Any] = []
+        seen_ids: set[str] = set()
+        for ch in raw_channels:
+            if isinstance(ch, dict):
+                cid = str(ch.get("chat_id") or "").strip()
+                if cid and cid not in seen_ids:
+                    seen_ids.add(cid)
+                    normalized_channels.append(ch)
+            else:
+                cid = str(ch).strip()
+                if cid and cid not in seen_ids:
+                    seen_ids.add(cid)
+                    normalized_channels.append(cid)
+
         legacy_ch = str(merged.get("required_channel") or "").strip()
-        if legacy_ch and legacy_ch not in channels:
-            channels.append(legacy_ch)
-        merged["membership_channels"] = [str(c).strip() for c in channels if str(c).strip()]
+        if legacy_ch and legacy_ch not in seen_ids:
+            normalized_channels.append(legacy_ch)
+        merged["membership_channels"] = normalized_channels
         return merged
 
     def get_bot_config(self) -> dict[str, Any]:

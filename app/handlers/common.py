@@ -179,42 +179,137 @@ async def get_bot_username(ctx: BotContext, config: dict[str, Any] | None = None
     return "YourBot"
 
 
+def normalize_membership_channels(raw_entries: Any) -> list[dict[str, str]]:
+    """Normalize public/private channels and groups into structured dicts."""
+    if isinstance(raw_entries, str):
+        items: list[Any] = [
+            x.strip() for x in raw_entries.replace("\n", ",").split(",") if x.strip()
+        ]
+    elif isinstance(raw_entries, list):
+        items = raw_entries
+    else:
+        return []
+
+    valid_kinds = {
+        "public_channel",
+        "private_channel",
+        "public_group",
+        "private_group",
+    }
+    cleaned: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    for entry in items:
+        if isinstance(entry, dict):
+            chat_id = str(entry.get("chat_id") or "").strip()
+            title = str(entry.get("title") or "").strip()
+            invite_link = str(entry.get("invite_link") or "").strip()
+            kind = str(entry.get("kind") or "").strip()
+        else:
+            chat_id = str(entry or "").strip()
+            title = ""
+            invite_link = ""
+            kind = ""
+
+        if not chat_id or chat_id in seen:
+            continue
+        seen.add(chat_id)
+
+        if kind not in valid_kinds:
+            kind = "public_channel" if chat_id.startswith("@") else "private_channel"
+        if not title:
+            if chat_id.startswith("@"):
+                title = chat_id
+            elif "group" in kind:
+                title = "👥 Join Group"
+            else:
+                title = "📢 Join Channel"
+
+        cleaned.append(
+            {
+                "chat_id": chat_id,
+                "title": title,
+                "invite_link": invite_link,
+                "kind": kind,
+            }
+        )
+    return cleaned
+
+
+def _tg_chat_ref(chat_id: str) -> int | str:
+    if re.fullmatch(r"-?\d+", chat_id):
+        return int(chat_id)
+    return chat_id
+
+
 async def verify_membership_channels(
     ctx: BotContext, config: dict[str, Any]
-) -> tuple[list[str], list[str]]:
-    """Return (unjoined_channels, admin_error_channels) for configured channels."""
-    channels = [
-        str(c).strip()
-        for c in (config.get("membership_channels") or [])
-        if str(c).strip()
-    ]
-    if not channels or ctx.db.is_user_admin(ctx.user_id):
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Return (unjoined_entries, admin_error_titles) for configured channels & groups."""
+    if not config.get("force_sub_enabled", True):
         return [], []
 
-    unjoined: list[str] = []
+    entries = normalize_membership_channels(config.get("membership_channels") or [])
+    if not entries or ctx.db.is_user_admin(ctx.user_id):
+        return [], []
+
+    unjoined: list[dict[str, str]] = []
     admin_errors: list[str] = []
-    for ch in channels:
-        res = await ctx.tg.get_chat_member(ch, ctx.user_id)
+    for entry in entries:
+        res = await ctx.tg.get_chat_member(_tg_chat_ref(entry["chat_id"]), ctx.user_id)
         if not res.get("ok"):
-            admin_errors.append(ch)
+            admin_errors.append(entry["title"])
             continue
-        status = (res.get("result") or {}).get("status", "")
-        if status in {"left", "kicked"}:
-            unjoined.append(ch)
+        result = res.get("result") or {}
+        status = result.get("status", "")
+        if status in {"left", "kicked"} or (
+            status == "restricted" and not result.get("is_member", True)
+        ):
+            unjoined.append(entry)
     return unjoined, admin_errors
 
 
-def build_join_channels_keyboard(channels: list[str]) -> dict[str, Any]:
-    """Build inline URL buttons (2 per row) + Joined confirmation button."""
+async def _resolve_entry_url(
+    ctx: BotContext, entry: dict[str, str], all_entries: list[dict[str, str]]
+) -> str | None:
+    """Resolve join URL for a public or private channel/group, auto-creating if private."""
+    if entry["invite_link"]:
+        return entry["invite_link"]
+    if entry["chat_id"].startswith("@"):
+        return f"https://t.me/{entry['chat_id'].lstrip('@')}"
+
+    target = _tg_chat_ref(entry["chat_id"])
+    invite_url = ""
+    chat_info = await ctx.tg.get_chat(target)
+    if chat_info.get("ok"):
+        res = chat_info.get("result") or {}
+        invite_url = str(res.get("invite_link") or "")
+
+    if not invite_url:
+        created = await ctx.tg.create_chat_invite_link(target, name="Bot Force Join")
+        if created.get("ok"):
+            invite_url = str((created.get("result") or {}).get("invite_link") or "")
+
+    if invite_url:
+        entry["invite_link"] = invite_url
+        ctx.db.update_bot_config({"membership_channels": all_entries})
+        return invite_url
+    return None
+
+
+async def build_join_channels_keyboard(
+    ctx: BotContext,
+    entries: list[dict[str, str]],
+    all_entries: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Build inline URL buttons (2 per row) + Check confirmation button."""
     rows: list[list[dict[str, str]]] = []
     row: list[dict[str, str]] = []
-    for ch in channels:
-        url = (
-            f"https://t.me/{ch.lstrip('@')}"
-            if ch.startswith("@")
-            else f"https://t.me/c/{ch.replace('-100', '')}"
-        )
-        row.append({"text": ch, "url": url})
+    for entry in entries:
+        url = await _resolve_entry_url(ctx, entry, all_entries)
+        if not url:
+            continue
+        row.append({"text": entry["title"], "url": url})
         if len(row) == 2:
             rows.append(row)
             row = []
@@ -225,33 +320,32 @@ def build_join_channels_keyboard(channels: list[str]) -> dict[str, Any]:
 
 
 async def check_required_channel(ctx: BotContext, config: dict[str, Any]) -> bool:
-    """Verify mandatory membership channels; prompts user and returns False if unjoined."""
+    """Verify mandatory channels & groups; prompts user and returns False if unjoined."""
     unjoined, admin_errors = await verify_membership_channels(ctx, config)
     if admin_errors:
         joined_list = "\n• ".join(admin_errors)
         await ctx.tg.send_message(
             ctx.chat_id,
-            f"⚠️ Bot is not admin in these channels:\n• {escape_html(joined_list)}\n\n⏳ Please wait while admin fixes this!",
+            f"⚠️ Bot is not admin in:\n• {escape_html(joined_list)}\n\n⏳ Please wait while admin fixes this!",
         )
         return False
 
     if unjoined:
-        all_channels = [
-            str(c).strip()
-            for c in (config.get("membership_channels") or [])
-            if str(c).strip()
-        ]
+        all_entries = normalize_membership_channels(
+            config.get("membership_channels") or []
+        )
         txt = render_dynamic_text(
             config,
             "txt_start_join_channels",
             ctx=ctx,
-            channels=", ".join(unjoined),
+            channels=", ".join(e["title"] for e in unjoined),
         )
+        kb = await build_join_channels_keyboard(ctx, unjoined, all_entries)
         await ctx.tg.send_message(
             ctx.chat_id,
             txt,
             parse_mode="HTML",
-            reply_markup=build_join_channels_keyboard(all_channels),
+            reply_markup=kb,
         )
         return False
     return True

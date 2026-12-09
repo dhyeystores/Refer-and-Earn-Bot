@@ -147,6 +147,18 @@ class TelegramClient:
             "getChatMember", {"chat_id": chat_id, "user_id": user_id}
         )
 
+    async def get_chat(self, chat_id: int | str) -> dict[str, Any]:
+        """Fetch metadata and existing invite_link for a channel or group."""
+        return await self._post("getChat", {"chat_id": chat_id})
+
+    async def create_chat_invite_link(
+        self, chat_id: int | str, *, name: str | None = None
+    ) -> dict[str, Any]:
+        """Generate an invite link for a private channel or group."""
+        return await self._post(
+            "createChatInviteLink", {"chat_id": chat_id, "name": name}
+        )
+
     async def set_webhook(
         self,
         url: str,

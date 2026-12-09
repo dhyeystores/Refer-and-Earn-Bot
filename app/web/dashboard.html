@@ -319,11 +319,17 @@
           </div>
 
           <div class="card">
-            <h3>Channels, Logging & Operations</h3>
-            <div class="field">
-              <label>Mandatory Join Channels (comma or newline separated, e.g. <code>@channel1, @channel2</code>; empty = disabled)</label>
-              <textarea id="membershipChannelsInput" placeholder="@channel1, @channel2"></textarea>
+            <div class="topbar" style="margin-bottom:10px">
+              <h3 style="margin:0">📢 Force-Join Channels &amp; Groups (Public / Private)</h3>
+              <button class="btn btn-sm" type="button" onclick="addForceSubItem()">➕ Add Channel / Group</button>
             </div>
+            <p class="hint">
+              Add the bot as <b>Admin</b> in each public/private channel or group. For private chats, use numeric ID (e.g. <code>-1001234567890</code>) and paste an invite link (<code>https://t.me/+...</code>) or leave invite link blank to auto-create one.
+            </p>
+            <div style="margin-bottom:12px">
+              <label class="check-row"><input type="checkbox" name="force_sub_enabled" /> Enable Force-Sub Verification</label>
+            </div>
+            <div id="forceSubContainer" style="margin-bottom:16px"></div>
             <div class="form-grid">
               <div class="field"><label>Private Log Channel (for payouts & support; empty = Owner DM)</label><input type="text" name="private_log_channel" placeholder="-1001234567890 or @channel" /></div>
               <div class="field"><label>Public Log Channel (for approved payout announcements)</label><input type="text" name="public_log_channel" placeholder="@payouts_channel" /></div>
@@ -525,6 +531,7 @@
     let defaultFaqs = [];
     let defaultCommands = [];
     let commandsState = [];
+    let forceSubState = [];
     let textsState = {};
     let faqsState = [];
     let currentWithdrawalFilter = "pending";
@@ -749,7 +756,66 @@
           el.value = cfg[el.name] ?? "";
         }
       });
-      document.getElementById("membershipChannelsInput").value = (cfg.membership_channels || []).join(", ");
+      document.getElementById("membershipChannelsInput") && (document.getElementById("membershipChannelsInput").value = "");
+      forceSubState = (cfg.membership_channels || []).map(item => {
+        if (typeof item === "string") {
+          const isPub = item.startsWith("@");
+          return { chat_id: item, title: item, invite_link: "", kind: isPub ? "public_channel" : "private_channel" };
+        }
+        return {
+          chat_id: item.chat_id || "",
+          title: item.title || "",
+          invite_link: item.invite_link || "",
+          kind: item.kind || "public_channel",
+        };
+      });
+      renderForceSubFields();
+    }
+
+    function renderForceSubFields() {
+      const wrap = document.getElementById("forceSubContainer");
+      if (!forceSubState.length) {
+        wrap.innerHTML = `<p class="hint">No force-join channels or groups configured.</p>`;
+        return;
+      }
+      wrap.innerHTML = forceSubState.map((item, idx) => `
+        <div class="form-grid" style="padding:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;align-items:end">
+          <div class="field" style="margin:0">
+            <label>Type</label>
+            <select onchange="forceSubState[${idx}].kind=this.value">
+              <option value="public_channel" ${item.kind === "public_channel" ? "selected" : ""}>Public Channel</option>
+              <option value="private_channel" ${item.kind === "private_channel" ? "selected" : ""}>Private Channel</option>
+              <option value="public_group" ${item.kind === "public_group" ? "selected" : ""}>Public Group</option>
+              <option value="private_group" ${item.kind === "private_group" ? "selected" : ""}>Private Group</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0">
+            <label>Chat ID / @Username</label>
+            <input type="text" value="${esc(item.chat_id)}" placeholder="@channel or -1001234567890" onchange="forceSubState[${idx}].chat_id=this.value" />
+          </div>
+          <div class="field" style="margin:0">
+            <label>Button Title</label>
+            <input type="text" value="${esc(item.title)}" placeholder="Join Official Group" onchange="forceSubState[${idx}].title=this.value" />
+          </div>
+          <div class="field" style="margin:0">
+            <label>Invite Link (for Private chats)</label>
+            <input type="text" value="${esc(item.invite_link)}" placeholder="https://t.me/+... (optional)" onchange="forceSubState[${idx}].invite_link=this.value" />
+          </div>
+          <div>
+            <button class="btn btn-danger btn-sm" type="button" onclick="removeForceSubItem(${idx})">🗑 Remove</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function addForceSubItem() {
+      forceSubState.push({ chat_id: "", title: "", invite_link: "", kind: "public_channel" });
+      renderForceSubFields();
+    }
+
+    function removeForceSubItem(idx) {
+      forceSubState.splice(idx, 1);
+      renderForceSubFields();
     }
 
     document.getElementById("settingsForm").addEventListener("submit", async (e) => {
@@ -762,7 +828,7 @@
         else if (el.type === "number") payload[el.name] = Number(el.value);
         else payload[el.name] = el.value;
       });
-      payload.membership_channels = document.getElementById("membershipChannelsInput").value;
+      payload.membership_channels = forceSubState.filter(c => (c.chat_id || "").trim() !== "");
       try {
         const res = await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
         currentConfig = res.config;

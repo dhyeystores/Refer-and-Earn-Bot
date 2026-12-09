@@ -193,7 +193,8 @@ class FakeTelegramClient:
         self.callbacks: list[dict[str, Any]] = []
         self.webhooks: list[dict[str, Any]] = []
         self.my_commands_calls: list[list[dict[str, str]]] = []
-        self.chat_members: dict[tuple[str | int, int], str] = {}
+        self.chat_members: dict[tuple[str | int, int], Any] = {}
+        self.created_invites: list[str | int] = []
         self._next_msg_id = 100
 
     async def send_message(self, chat_id: int | str, text: str, **kwargs: Any) -> dict[str, Any]:
@@ -240,8 +241,22 @@ class FakeTelegramClient:
         return {"ok": True, "result": {"username": "demoreferobot"}}
 
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> dict[str, Any]:
-        status = self.chat_members.get((chat_id, user_id), "member")
-        return {"ok": True, "result": {"status": status}}
+        entry = self.chat_members.get((chat_id, user_id), "member")
+        if isinstance(entry, dict):
+            return {"ok": True, "result": entry}
+        return {"ok": True, "result": {"status": entry}}
+
+    async def get_chat(self, chat_id: int | str) -> dict[str, Any]:
+        return {"ok": True, "result": {"id": chat_id}}
+
+    async def create_chat_invite_link(
+        self, chat_id: int | str, *, name: str | None = None
+    ) -> dict[str, Any]:
+        self.created_invites.append(chat_id)
+        return {
+            "ok": True,
+            "result": {"invite_link": f"https://t.me/+auto_{abs(int(chat_id))}"},
+        }
 
     async def set_webhook(self, url: str, **kwargs: Any) -> dict[str, Any]:
         self.webhooks.append({"url": url, **kwargs})
@@ -759,6 +774,67 @@ class ReferBotTests(unittest.TestCase):
         self.assertFalse(u1001["captcha_verified"])
         self.assertFalse(u1001["phone_verified"])
         self.assertFalse(u1001["ip_verified"])
+
+    def test_force_sub_public_private_channels_and_groups(self) -> None:
+        self._authenticate_dashboard()
+        res = self.client.put(
+            "/api/admin/settings",
+            json={
+                "force_sub_enabled": True,
+                "membership_channels": [
+                    {
+                        "chat_id": "@pub_chan",
+                        "title": "Public Channel",
+                        "invite_link": "",
+                        "kind": "public_channel",
+                    },
+                    {
+                        "chat_id": "-100111222333",
+                        "title": "Private Channel",
+                        "invite_link": "",
+                        "kind": "private_channel",
+                    },
+                    {
+                        "chat_id": "-100444555666",
+                        "title": "VIP Private Group",
+                        "invite_link": "https://t.me/+vipgroup",
+                        "kind": "private_group",
+                    },
+                ],
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+
+        # User missing private channel & restricted (not member) in private group
+        self.tg.chat_members[("@pub_chan", 1100)] = "member"
+        self.tg.chat_members[(-100111222333, 1100)] = "left"
+        self.tg.chat_members[(-100444555666, 1100)] = {
+            "status": "restricted",
+            "is_member": False,
+        }
+        self.post_update(msg_update(1100, "/start", first_name="GroupUser"))
+
+        prompt = self.tg.sent_messages[-1]
+        kb = prompt["reply_markup"]["inline_keyboard"]
+        urls = [btn["url"] for row in kb for btn in row if "url" in btn]
+        self.assertIn("https://t.me/+auto_100111222333", urls)
+        self.assertIn("https://t.me/+vipgroup", urls)
+        # Public channel already joined, so only the 2 unjoined private chats shown
+        self.assertEqual(len(urls), 2)
+
+        # User joins both private chats and taps ✅ Check
+        self.tg.chat_members[(-100111222333, 1100)] = "member"
+        self.tg.chat_members[(-100444555666, 1100)] = "member"
+        self.post_update(cb_update(1100, "/joined", first_name="GroupUser"))
+        self.assertTrue(
+            any("Welcome to" in m["text"] for m in self.tg.sent_messages)
+        )
+
+        # Disabling force_sub_enabled bypasses checks immediately
+        self.client.put("/api/admin/settings", json={"force_sub_enabled": False})
+        self.tg.chat_members[("@pub_chan", 1101)] = "left"
+        self.post_update(msg_update(1101, "/start", first_name="Bypass"))
+        self.assertIn("Welcome to", self.tg.sent_messages[-1]["text"])
 
 
 if __name__ == "__main__":
