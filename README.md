@@ -1,29 +1,105 @@
 # Refer and Earn Telegram Bot (Python + MongoDB Atlas + Vercel)
 
-A Python conversion of [Refer-and-Earn-Bot](https://github.com/dhyeyppatel/Refer-and-Earn-Bot) built for **freelance client delivery** with **FastAPI**, **MongoDB Atlas (`pymongo`)**, **Telegram Webhooks**, and a built-in **Web Admin Panel** on **Vercel**.
+A production-ready monetary **Refer & Earn Telegram Bot** built with **FastAPI**, **MongoDB Atlas (`pymongo`)**, **Telegram Webhooks**, and a single-file responsive **Web Admin Panel (`/admin`)** designed for **Vercel** serverless deployment.
 
-Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNER_ID`). Everything else—branding, coin name, currency symbol, conversion rate, bonuses, cooldowns, withdrawal limits, video reward tiers, welcome/menu messages, force-join channel, maintenance mode, and admin access—is stored dynamically in **MongoDB Atlas** and editable live from the **Web Admin Panel** (`/admin`).
+Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNER_ID`). Everything else—branding, points/currency settings, welcome bonus, referral rules, periodic bonus, withdrawal limits, public/private Force-Sub channels & groups, 3-step anti-fake user verification, Telegram slash commands, every bot message & button label, interactive FAQs, admin roles, and maintenance mode—is stored dynamically in **MongoDB Atlas** and editable live from `/admin` without redeploying.
 
 ---
 
-## Features
+## 1. Admin Feature List (Web Panel + Telegram Admin Tools)
 
-- **Minimal Environment Config, Maximum Dynamic Control**
-  - Configure branding (`bot_name`, `coin_name`, `currency_symbol`, `coin_to_inr_rate`), messages, feature toggles, video tiers, and moderation live from `/admin` without redeploying Vercel.
-- **Built-in Web Admin Dashboard (`/admin`)**
-  - Stateless HMAC cookie authentication (serverless-safe across Vercel instances)
-  - First-time browser setup verified by `OWNER_ID` + `BOT_TOKEN`, or instant 15-minute magic login links via `/panel` inside Telegram
-  - Overview analytics, live webhook sync, user search & moderation, balance editor, withdrawal queue (Approve / Decline & Refund), video tier builder, broadcast tool, and maintenance mode
-- **Referral & Video Unlock Rewards**
-  - Unique per-user referral tracking in MongoDB Atlas (`referrals` unique index prevents duplicate or self-referral abuse)
-  - Progressive video reward unlocks (`/menu`, `/checkrefs`, `/getvideo`) with configurable `protect_content` and auto-delete timer
-- **Monetary Coin & UPI Wallet System**
-  - `/bonus` — configurable daily bonus & cooldown hours
-  - `/balance` — live balance with quick withdraw button
-  - `/setwallet` / `/wallet` — persistent UPI ID setup
-  - `/withdraw` — atomic balance deduction & owner alert with inline Approve/Decline buttons
-- **Optional Force-Join Channel & Maintenance Mode**
-  - Set `required_channel` (e.g. `@yourchannel`) or toggle `maintenance_mode` directly from the Admin Panel
+### A. Web Admin Panel (`/admin`) & Security
+- **Serverless Stateless Authentication**: PBKDF2-SHA256 password hashing with HMAC-SHA256 signed HTTP-only session cookies (safe across stateless Vercel invocations).
+- **Two Login Methods**:
+  - **First-Time Browser Setup**: Verified using `OWNER_ID` + `BOT_TOKEN` to initialize the dashboard password.
+  - **One-Click Telegram Magic Link**: Run `/panel` (or tap **Open Web Admin Panel** in `/admin`) inside Telegram to receive a 15-minute signed login URL.
+- **Dashboard Password Management**: Change the admin dashboard password anytime from the **Broadcast & Auth** tab.
+- **Live Overview & Diagnostics**:
+  - Real-time metrics: total users, banned users, admin count, total global referrals, total available points, pending withdrawals, total withdrawn points, total requests, and webhook status.
+  - **Test Bot** button (`POST /api/admin/test-bot`) to verify Telegram `getMe` connectivity and bot token validity.
+  - **Sync Webhook** button (`POST /api/admin/webhook/sync`) to register the production `/api/webhook` URL (with optional `WEBHOOK_SECRET`) directly from the dashboard.
+
+### B. Dynamic Branding, Monetary Economy & Rewards
+- **Full Branding Control**: Edit `bot_name`, `bot_username`, `powered_by_text`, and `powered_by_url` live.
+- **Dynamic Monetary Currency & Rate**: Configure `coin_name` (e.g., `PTS`, `USD`, `INR`), `currency_symbol` (e.g., `₹`, `$`), `coin_to_inr_rate` (1 point → fiat conversion), and `wallet_type` (e.g., `UPI ID`, `USDT TRC20`, `PayPal Email`).
+- **Dynamic Welcome Bonus**: Toggle `welcome_bonus_enabled` and set `welcome_bonus` (awarded once on `/start` before Force-Sub and verification checks).
+- **Periodic Bonus**: Toggle `daily_bonus_enabled`, set `bonus` points, and configure `bonus_cooldown_hours` interval.
+- **Referral & Withdrawal Controls**: Configure `ref_bonus` (per-referral reward), `withdrawals_enabled`, `min_withdraw`, and `max_withdraw`.
+
+### C. Force-Sub Channels & Groups (Public & Private)
+- **Multi-Chat Support**: Add unlimited required **public channels**, **public groups**, **private channels**, or **private groups** (`membership_channels`).
+- **Invite Link Automation**: Paste custom invite links (`https://t.me/+...`) for private chats, or leave blank so the bot calls `createChatInviteLink` automatically when it is an admin.
+- **Global & Old-User Enforcement**: Toggle `force_sub_enabled`. Non-admin users (including **pre-existing/old users**) must be joined in all configured chats before using commands, stale prompt states, or free-text interactions.
+- **Granular Referral Force-Sub Toggles**:
+  - `referral_require_referred_fsub`: Require the referred user to join Force-Sub before referral points credit.
+  - `referral_require_referrer_fsub`: Require the **referrer** to also remain joined in all Force-Sub chats at reward time, or withhold points and alert them (`txt_referral_missed_fsub`).
+
+### D. 3-Method Anti-Fake User Verification
+- **1. Captcha Code (`verify_captcha_enabled`)**: Require users to solve a dynamically generated code with inline refresh support before accessing the bot or crediting referrals.
+- **2. Phone Number Verification (`verify_phone_enabled`)**:
+  - Require sharing an authentic Telegram contact matching the sender's `user_id` (anti-spoof).
+  - Toggle `verify_phone_block_duplicates` to block multiple Telegram accounts from reusing the same phone number.
+  - Restrict allowed dial prefixes via `verify_phone_allowed_prefixes` (e.g., `+91, +1`).
+- **3. Web IP Verification (`verify_ip_enabled`)**:
+  - Send users to a signed `/verify-ip?token=...` web check page using client IP and `x-vercel-ip-country` headers.
+  - Toggle `verify_ip_block_duplicates` to reject duplicate IPs across accounts.
+  - Restrict allowed ISO country codes via `verify_ip_allowed_countries` (e.g., `IN, US`).
+- **Enforced for Old & New Users**: Existing unverified users are gated just like new signups before using any feature.
+- **Per-User Verification Reset**: Reset any user's `captcha_verified`, `phone_verified`, and `ip_verified` flags via the Web Admin Panel (`POST /api/admin/users/{user_id}/reset-verify`) to force re-verification.
+
+### E. Bot Commands, Dynamic Texts & Interactive FAQs
+- **Telegram Command Menu Manager (`setMyCommands`)**: Add, edit, reorder, or delete bot slash commands & descriptions from the **Bot Commands** tab, push updates via **Save & Sync to Telegram**, and toggle `auto_sync_commands` on `/start`.
+- **Dynamic Messages & Button Labels**: Customize 30+ HTML templates (`welcome_message`, `txt_welcome_bonus`, `txt_profile`, `txt_bonus_claimed`, `txt_referral`, `txt_referral_missed_fsub`, withdrawal prompts, verification prompts, inline button labels, etc.) using 25+ dynamic placeholders (`{first_name}`, `{balance}`, `{welcome_bonus}`, `{fiat_value}`, `{ref_link}`, etc.).
+- **Dynamic FAQ Builder**: Add, edit, or remove `/FAQs` entries with dynamic placeholders.
+
+### F. Withdrawals, Users & Moderation
+- **Withdrawal Queue & One-Click Settlement**: Filter `pending`, `approved`, `declined`, or `all` requests; **Approve** deducts locked balance and announces to `public_log_channel` (with privacy-masked wallet/name), while **Decline** atomically refunds `locked_balance` back to available points and notifies the user.
+- **User Directory & Actions**: Search users by Telegram ID, name, `@username`, or wallet; filter by `All`, `Admins`, `Banned`, or `Has Wallet`.
+- **Per-User Controls**: Adjust points (`+/-`), ban/unban, promote/demote admins, reset verification flags, or send direct messages to any user from `/admin`.
+- **Telegram In-Chat Admin Commands**:
+  - `/admin` — Inline Admin Menu
+  - `/panel` — Generate 15-minute Web Admin magic login link
+  - `/AddAdmin` & `/RemoveAdmin` — Owner-only admin role management
+  - `/ban` & `/unban` — User moderation
+  - `/ChangeBal` & `/FindUserBal` — Credit/deduct points and inspect user balances/wallets
+  - `/ChangeBonus`, `/ReferBonus`, `/MinWith` — Quick in-chat rate updates
+  - `/pending`, `/approve <wid>`, `/decline <wid>` — In-chat payout processing
+  - `/contactuser` & `/reply <user_id>` — Direct user messaging and support ticket replies
+  - `/broadcast` & Web Broadcast — Send HTML announcements to all registered users
+- **System Controls & Optional Video Rewards**: Toggle `maintenance_mode`, owner notifications (`notify_owner_new_user`, `notify_owner_withdrawal`, `notify_owner_errors`), `do_log_bonus`, error stickers, and optional referral-gated `/getvideo` tiers with `protect_content` + auto-delete timers.
+
+---
+
+## 2. User Feature List
+
+### A. Onboarding, Welcome Bonus & Security Gates
+- **Instant Welcome Bonus**: New users receive a dynamic one-time `welcome_bonus` immediately on `/start` before joining Force-Sub chats or passing verification (with duplicate claim protection).
+- **Deep-Link Referral Attribution**: `/start <referrer_id>` links the user to their referrer (blocking self-referrals and duplicate attributions).
+- **Force-Sub Join Flow**: Guided prompt listing only the unjoined required public/private channels and groups with direct join/invite buttons and an instant **✅ Check** verification button (`/joined`).
+- **3-Step Verification Flow**:
+  - **Step 1 — Captcha Code**: Simple reply-to-verify code with an inline **🔄 New Code** refresh button.
+  - **Step 2 — Phone Share**: One-tap native Telegram **📱 Share Phone Number** button.
+  - **Step 3 — Web IP Check**: One-tap **🌐 Verify Connection** link to `/verify-ip` followed by **✅ Check** confirmation.
+
+### B. Menu, Navigation & Earning
+- **Clean Inline-First Home Menu**: Dynamic inline dashboard (`/start`, `/homeMenu`) plus support for custom Telegram `/` commands and button labels.
+- **Periodic Claimable Bonus (`/bonus`)**: Claim configurable bonus points every `bonus_cooldown_hours`, with an exact countdown (`Xh Ym Zs`) when on cooldown.
+- **Invite & Earn (`/referral`)**: View personal referral link (`https://t.me/<bot>?start=<user_id>`), total invited count, total referral earnings, **🔗 Share Link** button, and **📋 My Referrals** list (`/checkReferralList`).
+
+### C. Balance, History & Monetary Withdrawals
+- **Live Balance & Overview (`/profile`)**: Displays available points, fiat equivalent value, locked balance (when a withdrawal is pending), referral stats, and saved wallet (`UPI ID`, etc.).
+- **Recent Activity Ledger (`/checkHistory`)**: Shows the last 10 timestamped entries (welcome bonus, referral credits, bonus claims, admin adjustments, withdrawal requests/approvals/refunds).
+- **Wallet Management (`/setwallet` / `/wallet`)**: Save or update payout destination with `/cancel` support.
+- **Guarded Monetary Withdrawals (`/withdraw`)**:
+  - Validates wallet presence, available balance, and configurable `min_withdraw` / `max_withdraw` bounds.
+  - Interactive **Confirm Withdrawal** card before locking points (`balance` → `locked_balance`), plus instant **❌ Cancel** refund before submission.
+  - Real-time status alerts when an admin approves or declines (refunds) the payout.
+
+### D. Support, FAQs, Stats & Optional Unlocks
+- **Direct Support (`/support` / `/report`)**: Message admins directly from inside the bot and receive direct admin replies (`/reply`).
+- **Interactive FAQs (`/FAQs`)**: Browse dynamic FAQ topics via inline buttons.
+- **Bot Statistics (`/statistics` / `/stats`)**: View global member count, total withdrawals, and request stats.
+- **Optional Video Rewards (`/checkrefs`, `/getvideo`)**: When enabled by the admin, track referral milestone tiers and receive protected reward media.
 
 ---
 
@@ -33,28 +109,29 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ├── api/
 │   └── index.py            # Vercel serverless entrypoint
 ├── app/
-│   ├── auth.py             # PBKDF2 password hashing & HMAC session/magic tokens
-│   ├── config.py           # Minimal env config + default DB seed values
+│   ├── auth.py             # PBKDF2 hashing & HMAC session, magic-login & IP tokens
+│   ├── config.py           # Minimal env settings & dynamic DB default seeds
 │   ├── db.py               # MongoDB Atlas client & atomic repository
-│   ├── main.py             # FastAPI webhook & health routes
+│   ├── main.py             # FastAPI webhook, /verify-ip, health & cron cleanup routes
 │   ├── telegram.py         # Async Telegram Bot API client (httpx)
-│   ├── web_admin.py        # Web Admin Panel REST API & auth routes
+│   ├── web_admin.py        # Web Admin Panel REST API & cookie auth routes
 │   ├── web/
-│   │   └── dashboard.html  # Single-file responsive Admin Dashboard UI
+│   │   └── dashboard.html  # Single-file responsive Web Admin Dashboard UI
 │   └── handlers/
-│       ├── admin.py        # Telegram /admin, /panel & payout commands
-│       ├── common.py       # Context, templates, force-join & auth guards
-│       ├── router.py       # Update router, state machine & error alerts
-│       ├── support.py      # /report, /reply & /stats
-│       ├── user.py         # /start, /menu, /checkrefs, /getvideo, /bonus
-│       └── wallet.py       # /balance, /setwallet, /wallet, /withdraw
+│       ├── admin.py        # Telegram /admin, /panel, payout & rate commands
+│       ├── common.py       # BotContext, dynamic templates, public/private Force-Sub
+│       ├── router.py       # Update router, global verification gate & state machine
+│       ├── support.py      # /support, /FAQs, /reply & /statistics
+│       ├── user.py         # /start, welcome bonus, /homeMenu, /joined, /bonus, /referral
+│       ├── verify.py       # 3-step Captcha, Phone & Web IP verification handlers
+│       └── wallet.py       # /profile, /checkHistory, /setwallet, /withdraw & confirm
 ├── scripts/
 │   └── set_webhook.py      # CLI helper to register Telegram webhook
 ├── tests/
-│   └── test_bot.py         # Unit & FastAPI integration tests
+│   └── test_bot.py         # 13 unit & FastAPI integration tests (in-memory Mongo mock)
 ├── .env.example
 ├── requirements.txt
-└── vercel.json
+└── vercel.json             # Explicit loop-free path rewrites via ?__path=...
 ```
 
 ---
@@ -62,7 +139,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ## Setup & Deployment
 
 ### 1. MongoDB Atlas Setup
-1. Create a free cluster in [MongoDB Atlas](https://www.mongodb.com/atlas).
+1. Create a cluster in [MongoDB Atlas](https://www.mongodb.com/atlas).
 2. Create a database user and allow network access (`0.0.0.0/0` in Network Access for Vercel serverless IPs).
 3. Copy your `mongodb+srv://...` connection string.
 
@@ -87,6 +164,8 @@ Copy `.env.example` to `.env` locally, and set the same variables in **Vercel Pr
 3. Open the **Web Admin Panel** at `https://<your-app>.vercel.app/admin`:
    - Complete **First-Time Panel Setup** with your `OWNER_ID`, `BOT_TOKEN`, and a dashboard password, then click **Sync Webhook** in the top bar (or run `python scripts/set_webhook.py --url https://<your-app>.vercel.app/api/webhook`).
    - Or send `/admin` -> **Open Web Admin Panel** inside Telegram for a one-click login link.
+
+> **Note on Vercel Routing**: [vercel.json](vercel.json) maps explicit routes to `/api/index.py?__path=...` and `VercelRewritePathMiddleware` in `app/main.py` restores the original path so FastAPI routes (`/admin`, `/verify-ip`, `/api/webhook`, `/api/admin/*`) work cleanly in production.
 
 ---
 
