@@ -44,6 +44,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - **1. Captcha Code (`verify_captcha_enabled`)**: Dynamic alphanumeric code with inline refresh before accessing the bot or crediting referrals.
   - **2. Phone Number Verification (`verify_phone_enabled`)**: Authentic Telegram contact share (matching `user_id`), optional duplicate-phone blocking (`verify_phone_block_duplicates`), allowed dial prefixes (`verify_phone_allowed_prefixes`), and disposable/VoIP blocked prefixes (`verify_phone_blocked_prefixes`).
   - **3. Web IP & Browser Fingerprint Verification (`verify_ip_enabled`)**: Signed `/verify-ip?token=...` check with VPN/proxy blocking (`verify_ip_block_vpn`), browser device fingerprint verification (`verify_device_fingerprint_enabled`), immediate auto-ban on duplicate IPs/devices (`verify_ip_block_duplicates`), and allowed country ISO codes (`verify_ip_allowed_countries`).
+  - **Non-Blocking Admin IP Tracking**: Admins receive a non-blocking IP check link on `/start` and also have their IP/region recorded when signing into `/admin`, bypassing blocks, bans, and region/VPN restrictions.
 - **Flood & Spam Rate Limiting**: Configure `rate_limit_max_per_minute` and `rate_limit_cooldown_seconds` per user.
 - **Enforced for Old & New Users**: Existing and new accounts alike are gated if they lack profile requirements, haven't joined Force-Sub, or haven't completed verification.
 - **Per-User Verification Reset**: Reset any user's profile, captcha, phone, and IP verification flags via the Web Admin Panel (`POST /api/admin/users/{user_id}/reset-verify`).
@@ -79,7 +80,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Deep-Link Referral Attribution**: `/start <referrer_id>` links the user to their referrer (blocking self-referrals and duplicate attributions).
 - **Force-Sub Join Flow**: Guided prompt listing only the unjoined required public/private channels and groups with direct join/invite buttons and an instant **✅ Check** verification button (`/joined`).
 - **3-Step Verification Flow**:
-  - **Step 1 — Captcha Code**: Simple reply-to-verify code with an inline **🔄 New Code** refresh button.
+  - **Step 1 — Captcha Code**: Simple reply-to-verify code with a **🔄 New Code** Reply Keyboard button.
   - **Step 2 — Phone Share**: One-tap native Telegram **📱 Share Phone Number** button.
   - **Step 3 — Web IP Check**: One-tap **🌐 Verify Connection** link to `/verify-ip` followed by **✅ Check** confirmation.
 
@@ -94,10 +95,10 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ### C. Balance, History & Monetary Withdrawals
 - **Live Balance & Overview (`/profile`)**: Displays available points, fiat equivalent value, locked balance (when a withdrawal is pending), referral stats, and saved wallet (`UPI ID`, etc.).
 - **Recent Activity Ledger (`/checkHistory`)**: Shows the last 10 timestamped entries (welcome bonus, referral credits, bonus claims, admin adjustments, withdrawal requests/approvals/refunds).
-- **Wallet Management (`/setwallet` / `/wallet`)**: Save or update payout destination with `/cancel` support.
+- **Wallet Management (`/setwallet` / `/wallet`)**: Save or update payout destination with `/cancel` support, duplicate-wallet protection across accounts, and automatic wallet lock while a withdrawal is pending.
 - **Guarded Monetary Withdrawals (`/withdraw`)**:
-  - Validates wallet presence, available balance, and configurable `min_withdraw` / `max_withdraw` bounds.
-  - Interactive **Confirm Withdrawal** card before locking points (`balance` → `locked_balance`), plus instant **❌ Cancel** refund before submission.
+  - Validates wallet presence, available balance, single-pending-withdrawal limit, and configurable `min_withdraw` / `max_withdraw` bounds.
+  - Reply Keyboard **☑️ Confirm Withdrawal** / **❌ Cancel Withdrawal** flow before locking points (`balance` → `locked_balance`).
   - Real-time status alerts when an admin approves or declines (refunds) the payout.
 
 ### D. Support, FAQs, Stats & Optional Unlocks
@@ -135,7 +136,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ├── scripts/
 │   └── set_webhook.py      # CLI helper to register Telegram webhook
 ├── tests/
-│   └── test_bot.py         # 13 unit & FastAPI integration tests (in-memory Mongo mock)
+│   └── test_bot.py         # 17 unit & FastAPI integration tests (in-memory Mongo mock)
 ├── .env.example
 ├── requirements.txt
 └── vercel.json             # Explicit loop-free path rewrites via ?__path=...
