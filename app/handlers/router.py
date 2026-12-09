@@ -34,6 +34,9 @@ _COMMAND_ALIASES = {
     "/report": "/support",
     "/faqs": "/FAQs",
     "/webadmin": "/panel",
+    "/checkprofile": "/checkProfile",
+    "/verifysettings": "/verifySettings",
+    "/toggleverify": "/toggleVerify",
 }
 
 
@@ -150,6 +153,7 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
         "/start": lambda: user.handle_start(ctx, is_new),
         "/homeMenu": lambda: user.handle_home_menu(ctx, edit=is_edit),
         "/joined": lambda: user.handle_joined(ctx),
+        "/checkProfile": lambda: verify.handle_check_profile(ctx),
         "/newcaptcha": lambda: verify.handle_new_captcha(ctx),
         "/checkverify": lambda: verify.handle_check_verify(ctx),
         "/help": lambda: user.handle_help(ctx),
@@ -170,7 +174,9 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
         "/reply": lambda: support.handle_reply_command(ctx),
         "/statistics": lambda: support.handle_statistics(ctx),
         "/stats": lambda: support.handle_stats(ctx),
-        "/admin": lambda: admin.handle_admin_panel(ctx),
+        "/admin": lambda: admin.handle_admin_panel(ctx, edit=is_edit),
+        "/verifySettings": lambda: admin.handle_verify_settings(ctx),
+        "/toggleVerify": lambda: admin.handle_toggle_verify(ctx),
         "/panel": lambda: admin.handle_web_panel_link(ctx),
         "/iamadmin": lambda: admin.handle_iamadmin(ctx),
         "/addadmin": lambda: admin.handle_add_admin_prompt(ctx),
@@ -269,8 +275,8 @@ async def process_update(
     )
 
     try:
-        # /joined and /checkverify handle their own alert answerCallbackQuery.
-        if cq_id and cmd not in {"/joined", "/checkverify"}:
+        # /joined, /checkverify, and /checkProfile handle their own alert answerCallbackQuery.
+        if cq_id and cmd not in {"/joined", "/checkverify", "/checkProfile"}:
             await tg.answer_callback_query(cq_id)
 
         is_admin = db.is_user_admin(ctx.user_id)
@@ -293,14 +299,18 @@ async def process_update(
         pending_state = user_doc.get("pending_state")
         pending_cmd = str((pending_state or {}).get("command") or "")
 
-        # Enforce mandatory channels & verification for ALL users (old and new)
-        # before any non-verification action, stale state, or free-text message.
+        # Enforce profile check (avatar/username/nickname), mandatory channels &
+        # verification for ALL users (old and new) before any command, state, or text.
         if not is_admin:
+            if cmd not in {"/start", "/checkProfile"}:
+                if not await verify.check_account_profile(ctx, config):
+                    return
+
             if not is_callback and pending_cmd in {"/verifyCaptcha", "/verifyPhone"} and not cmd.startswith("/"):
                 await _dispatch_pending_state(ctx, pending_state)
                 return
 
-            if cmd not in {"/start", "/joined", "/newcaptcha", "/checkverify"}:
+            if cmd not in {"/start", "/checkProfile", "/joined", "/newcaptcha", "/checkverify"}:
                 if not await check_required_channel(ctx, config):
                     return
                 if not await verify.run_verification_gate(ctx, config):

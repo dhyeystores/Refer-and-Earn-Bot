@@ -197,6 +197,8 @@ class BotDatabase:
                 "is_referred": False,
                 "history": [],
                 "welcome_bonus_claimed": False,
+                "profile_verified": False,
+                "has_avatar": None,
                 "captcha_verified": False,
                 "phone_verified": False,
                 "phone_number": None,
@@ -293,6 +295,22 @@ class BotDatabase:
             {"telegram_id": telegram_id},
             {"$set": {"captcha_verified": True, "updated_at": utc_now()}},
         )
+
+    def update_profile_verification(
+        self,
+        telegram_id: int,
+        *,
+        profile_verified: bool,
+        has_avatar: bool | None = None,
+    ) -> None:
+        """Store latest account profile check status (avatar/username/nickname)."""
+        fields: dict[str, Any] = {
+            "profile_verified": bool(profile_verified),
+            "updated_at": utc_now(),
+        }
+        if has_avatar is not None:
+            fields["has_avatar"] = bool(has_avatar)
+        self.users.update_one({"telegram_id": telegram_id}, {"$set": fields})
 
     def mark_phone_verified(self, telegram_id: int, phone_number: str) -> None:
         """Mark a user as phone-verified and store their normalized phone number."""

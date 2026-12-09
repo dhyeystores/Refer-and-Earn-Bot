@@ -226,6 +226,12 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
     ),
     "txt_verify_ip_pending": "⏳ Verification not completed yet. Tap Verify Connection first.",
     "txt_verify_passed": "✅ Verification complete!",
+    "txt_verify_profile_blocked": (
+        "⛔ <b>Access Denied — Profile Requirements Not Met</b>\n\n"
+        "To use <b>{bot_name}</b>, your Telegram account must have:\n"
+        "{profile_checks}\n\n"
+        "Update your Telegram profile and tap <b>✅ Check Again</b>."
+    ),
 }
 
 DEFAULT_BOT_CONFIG: dict[str, object] = {
@@ -278,6 +284,10 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "verify_ip_enabled": False,
     "verify_ip_block_duplicates": True,
     "verify_ip_allowed_countries": "",
+    "verify_avatar_enabled": True,
+    "verify_username_enabled": True,
+    "verify_nickname_enabled": True,
+    "verify_nickname_min_length": 2,
     "admin_panel_password_hash": "",
     "session_secret": "",
     "total_requests": 0,

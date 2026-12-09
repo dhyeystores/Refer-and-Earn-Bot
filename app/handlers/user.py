@@ -145,6 +145,30 @@ async def handle_home_menu(
         )
 
 
+async def award_welcome_bonus_if_eligible(
+    ctx: BotContext, config: dict
+) -> None:
+    """Award one-time welcome bonus immediately when enabled."""
+    if not config.get("welcome_bonus_enabled", True):
+        return
+    wb_amount = float(config.get("welcome_bonus", 5.0))
+    claimed_wb, _ = ctx.db.claim_welcome_bonus(ctx.user_id, wb_amount)
+    if not claimed_wb:
+        return
+    coin_name = escape_html(config.get("coin_name") or "PTS")
+    ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+    ctx.db.add_user_history(
+        ctx.user_id,
+        f"➕ Welcome Bonus: <u>{format_num(wb_amount)} {coin_name}</u> {ts}",
+    )
+    ctx.user_doc = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        render_dynamic_text(config, "txt_welcome_bonus", ctx=ctx),
+        parse_mode="HTML",
+    )
+
+
 async def handle_start(ctx: BotContext, is_new: bool) -> None:
     """Handle /start [referrer_id], auto-sync commands, check channels, and track referrals."""
     config = ctx.db.get_bot_config()
@@ -164,40 +188,33 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
             parse_mode="HTML",
         )
 
-    # Award one-time welcome bonus immediately without requiring fsub or verification
-    if config.get("welcome_bonus_enabled", True):
-        wb_amount = float(config.get("welcome_bonus", 5.0))
-        claimed_wb, _ = ctx.db.claim_welcome_bonus(ctx.user_id, wb_amount)
-        if claimed_wb:
-            coin_name = escape_html(config.get("coin_name") or "PTS")
-            ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
-            ctx.db.add_user_history(
-                ctx.user_id,
-                f"➕ Welcome Bonus: <u>{format_num(wb_amount)} {coin_name}</u> {ts}",
-            )
-            ctx.user_doc = ctx.db.get_user(ctx.user_id) or ctx.user_doc
-            await ctx.tg.send_message(
-                ctx.chat_id,
-                render_dynamic_text(config, "txt_welcome_bonus", ctx=ctx),
-                parse_mode="HTML",
-            )
-
     ref_id = parse_int_arg(ctx.args)
+    ref_status = ""
     if ref_id:
-        status = ctx.db.set_pending_referrer(ctx.user_id, ref_id)
-        if status == "self":
+        ref_status = ctx.db.set_pending_referrer(ctx.user_id, ref_id)
+
+    from app.handlers.verify import check_account_profile, run_verification_gate
+
+    if not await check_account_profile(ctx, config):
+        return
+
+    # Award one-time welcome bonus immediately without requiring fsub or verification
+    await award_welcome_bonus_if_eligible(ctx, config)
+
+    if ref_id:
+        if ref_status == "self":
             await ctx.tg.send_message(
                 ctx.chat_id,
                 render_dynamic_text(config, "txt_referral_self", ctx=ctx),
                 parse_mode="HTML",
             )
-        elif status == "already":
+        elif ref_status == "already":
             await ctx.tg.send_message(
                 ctx.chat_id,
                 render_dynamic_text(config, "txt_referral_already", ctx=ctx),
                 parse_mode="HTML",
             )
-        elif status == "ok":
+        elif ref_status == "ok":
             if not config.get("referral_require_referred_fsub", True):
                 await finalize_pending_referral_and_notify(ctx, config)
             elif config.get("membership_channels") and config.get("force_sub_enabled", True):
@@ -218,8 +235,6 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
 
     if not await check_required_channel(ctx, config):
         return
-
-    from app.handlers.verify import run_verification_gate
 
     if not await run_verification_gate(ctx, config):
         return

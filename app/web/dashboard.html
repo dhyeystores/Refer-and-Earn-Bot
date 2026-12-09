@@ -355,8 +355,21 @@
           </div>
 
           <div class="card">
-            <h3>🛡️ Anti-Fake User Verification</h3>
-            <p class="hint">Require any combination of Captcha, Phone sharing, and Web IP check before users can access the bot or trigger referral rewards.</p>
+            <h3>🛡️ Anti-Fake User Verification & Account Profile Gate</h3>
+            <p class="hint">Block accounts missing a profile photo, @username, or valid nickname, and enable Captcha, Phone sharing, and Web IP check one at a time or all at once.</p>
+            <div class="form-grid" style="margin-bottom:14px">
+              <label class="check-row"><input type="checkbox" name="verify_avatar_enabled" /> Require Account Avatar (Photo)</label>
+              <label class="check-row"><input type="checkbox" name="verify_username_enabled" /> Require Telegram @Username</label>
+              <label class="check-row"><input type="checkbox" name="verify_nickname_enabled" /> Require Valid Nickname</label>
+              <div class="field" style="margin:0"><label>Min Nickname Length</label><input type="number" min="1" name="verify_nickname_min_length" /></div>
+            </div>
+            <div class="row" style="margin-bottom:14px">
+              <button class="btn btn-sm" type="button" onclick="applyVerifyPreset(true, true, true)">🛡️ Enable All 3 Methods</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="applyVerifyPreset(true, false, false)">1️⃣ Captcha Only</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="applyVerifyPreset(false, true, false)">2️⃣ Phone Only</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="applyVerifyPreset(false, false, true)">3️⃣ Web IP Only</button>
+              <button class="btn btn-danger btn-sm" type="button" onclick="applyVerifyPreset(false, false, false)">🔓 Disable All 3</button>
+            </div>
             <div class="form-grid" style="margin-bottom:14px">
               <label class="check-row"><input type="checkbox" name="verify_captcha_enabled" /> 1. Enable Captcha Code</label>
               <label class="check-row"><input type="checkbox" name="verify_phone_enabled" /> 2. Require Share Phone Number</label>
@@ -597,6 +610,7 @@
       txt_verify_ip: "Verification: Web IP Prompt",
       txt_verify_ip_pending: "Verification: IP Not Verified Yet Alert",
       txt_verify_passed: "Verification: Completed Message",
+      txt_verify_profile_blocked: "Account Profile Gate (No Avatar / @Username / Nickname)",
     };
 
     function showToast(msg) {
@@ -822,6 +836,27 @@
     function removeForceSubItem(idx) {
       forceSubState.splice(idx, 1);
       renderForceSubFields();
+    }
+
+    async function applyVerifyPreset(captchaOn, phoneOn, ipOn) {
+      const form = document.getElementById("settingsForm");
+      form.elements["verify_captcha_enabled"].checked = captchaOn;
+      form.elements["verify_phone_enabled"].checked = phoneOn;
+      form.elements["verify_ip_enabled"].checked = ipOn;
+      try {
+        const res = await api("/api/admin/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            verify_captcha_enabled: captchaOn,
+            verify_phone_enabled: phoneOn,
+            verify_ip_enabled: ipOn,
+          }),
+        });
+        currentConfig = res.config;
+        showToast("Verification methods updated!");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
     }
 
     document.getElementById("settingsForm").addEventListener("submit", async (e) => {

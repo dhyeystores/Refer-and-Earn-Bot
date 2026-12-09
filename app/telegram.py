@@ -139,6 +139,14 @@ class TelegramClient:
         """Retrieve basic bot metadata including username."""
         return await self._post("getMe", {})
 
+    async def get_user_profile_photos(
+        self, user_id: int, limit: int = 1
+    ) -> dict[str, Any]:
+        """Retrieve profile photos count/metadata for an account."""
+        return await self._post(
+            "getUserProfilePhotos", {"user_id": user_id, "limit": limit}
+        )
+
     async def get_chat_member(
         self, chat_id: int | str, user_id: int
     ) -> dict[str, Any]:

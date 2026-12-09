@@ -194,6 +194,7 @@ class FakeTelegramClient:
         self.webhooks: list[dict[str, Any]] = []
         self.my_commands_calls: list[list[dict[str, str]]] = []
         self.chat_members: dict[tuple[str | int, int], Any] = {}
+        self.user_avatars: dict[int, int] = {}
         self.created_invites: list[str | int] = []
         self._next_msg_id = 100
 
@@ -239,6 +240,13 @@ class FakeTelegramClient:
 
     async def get_me(self) -> dict[str, Any]:
         return {"ok": True, "result": {"username": "demoreferobot"}}
+
+    async def get_user_profile_photos(
+        self, user_id: int, limit: int = 1
+    ) -> dict[str, Any]:
+        count = self.user_avatars.get(user_id, 1)
+        photos = [[{"file_id": f"photo_{user_id}"}]] if count > 0 else []
+        return {"ok": True, "result": {"total_count": count, "photos": photos[:limit]}}
 
     async def get_chat_member(self, chat_id: int | str, user_id: int) -> dict[str, Any]:
         entry = self.chat_members.get((chat_id, user_id), "member")
@@ -948,6 +956,71 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(self.db.get_user(2002)["balance"], 7.5)
         self.assertEqual(self.db.get_user(2000)["balance"], 22.0)
         self.assertEqual(self.db.get_user(2000)["referral_count"], 1)
+
+    def test_account_profile_gate_and_admin_verification_toggles(self) -> None:
+        owner = self.settings.owner_id
+        # Seed valid referrer 3000
+        self.post_update(msg_update(3000, "/start", first_name="ValidRef", username="validref"))
+        self.assertEqual(self.db.get_user(3000)["balance"], 5.0)
+
+        # User 3001 has NO avatar, NO username, and a 1-char nickname -> NO ENTRY & NO welcome bonus
+        self.tg.user_avatars[3001] = 0
+        self.post_update(msg_update(3001, "/start 3000", first_name="X", username=None))
+        blocked_msg = self.tg.sent_messages[-1]
+        self.assertIn("Profile Requirements Not Met", blocked_msg["text"])
+        self.assertIn("Profile Photo", blocked_msg["text"])
+        self.assertIn("@Username", blocked_msg["text"])
+        self.assertIn("Valid Nickname", blocked_msg["text"])
+        self.assertEqual(self.db.get_user(3001)["balance"], 0.0)
+        self.assertFalse(self.db.get_user(3001)["profile_verified"])
+
+        # Trying /profile directly is also blocked (even for old users)
+        self.post_update(msg_update(3001, "/profile", first_name="X", username=None))
+        self.assertIn("Profile Requirements Not Met", self.tg.sent_messages[-1]["text"])
+
+        # Adds username & valid nickname, still no avatar -> /checkProfile stays blocked
+        self.post_update(cb_update(3001, "/checkProfile", first_name="RealNick", username="realnick"))
+        self.assertTrue(self.tg.callbacks[-1]["show_alert"])
+        self.assertEqual(self.db.get_user(3001)["balance"], 0.0)
+
+        # Adds avatar -> /checkProfile passes, awards welcome bonus, shows menu & credits referrer 3000
+        self.tg.user_avatars[3001] = 1
+        self.post_update(cb_update(3001, "/checkProfile", first_name="RealNick", username="realnick"))
+        self.assertTrue(self.db.get_user(3001)["profile_verified"])
+        self.assertEqual(self.db.get_user(3001)["balance"], 5.0)
+        self.assertEqual(self.db.get_user(3000)["referral_count"], 1)
+        self.assertEqual(self.db.get_user(3000)["balance"], 10.0)
+
+        # If an existing/old user later removes their @username, they lose access immediately
+        self.post_update(msg_update(3001, "/profile", first_name="RealNick", username=None))
+        self.assertIn("Profile Requirements Not Met", self.tg.sent_messages[-1]["text"])
+
+        # Admin Telegram inline toggles: single method vs all 3 at once
+        self.post_update(msg_update(owner, "/admin", first_name="Owner"))
+        self.post_update(cb_update(owner, "/verifySettings", first_name="Owner"))
+        self.assertIn("Verification &amp; Profile Gate", self.tg.edited_messages[-1]["text"])
+
+        # Toggle single Captcha ON
+        self.post_update(cb_update(owner, "/toggleVerify captcha", first_name="Owner"))
+        cfg = self.db.get_bot_config()
+        self.assertTrue(cfg["verify_captcha_enabled"])
+        self.assertFalse(cfg["verify_phone_enabled"])
+        self.assertFalse(cfg["verify_ip_enabled"])
+
+        # Enable all 3 verification methods at once
+        self.post_update(cb_update(owner, "/toggleVerify all_on", first_name="Owner"))
+        cfg = self.db.get_bot_config()
+        self.assertTrue(cfg["verify_captcha_enabled"])
+        self.assertTrue(cfg["verify_phone_enabled"])
+        self.assertTrue(cfg["verify_ip_enabled"])
+
+        # Disable all 3 at once, then turn on Phone only
+        self.post_update(cb_update(owner, "/toggleVerify all_off", first_name="Owner"))
+        self.post_update(cb_update(owner, "/toggleVerify phone", first_name="Owner"))
+        cfg = self.db.get_bot_config()
+        self.assertFalse(cfg["verify_captcha_enabled"])
+        self.assertTrue(cfg["verify_phone_enabled"])
+        self.assertFalse(cfg["verify_ip_enabled"])
 
 
 if __name__ == "__main__":

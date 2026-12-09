@@ -19,7 +19,7 @@ from app.handlers.common import (
 )
 
 
-async def handle_admin_panel(ctx: BotContext) -> None:
+async def handle_admin_panel(ctx: BotContext, edit: bool = False) -> None:
     """Display the inline admin control panel."""
     if not ctx.db.is_user_admin(ctx.user_id):
         await ctx.tg.send_message(
@@ -32,6 +32,7 @@ async def handle_admin_panel(ctx: BotContext) -> None:
 
     buttons = [
         [{"text": "🌐 Open Web Admin Panel", "callback_data": "/panel"}],
+        [{"text": "🛡️ Verification & Profile Gate", "callback_data": "/verifySettings"}],
         [{"text": "🎙️ Broadcast", "callback_data": "/broadcast"}],
         [
             {"text": "⚠️ Ban", "callback_data": "/ban"},
@@ -53,17 +54,126 @@ async def handle_admin_panel(ctx: BotContext) -> None:
             {"text": "➖ Remove Admin", "callback_data": "/RemoveAdmin"},
         ],
     ]
-    await ctx.tg.send_message(
-        ctx.chat_id,
-        (
-            f'👋 Welcome <a href="tg://user?id={ctx.user_id}">{escape_html(ctx.first_name)}</a>\n\n'
-            "🔒 You are in Admin Panel\n"
-            "💡 Use <b>Open Web Admin Panel</b> to configure all bot texts, points, "
-            "channels, FAQs, and payouts in one place."
-        ),
-        parse_mode="HTML",
-        reply_markup={"inline_keyboard": buttons},
+    text = (
+        f'👋 Welcome <a href="tg://user?id={ctx.user_id}">{escape_html(ctx.first_name)}</a>\n\n'
+        "🔒 You are in Admin Panel\n"
+        "💡 Use <b>Open Web Admin Panel</b> to configure all bot texts, points, "
+        "channels, FAQs, and payouts in one place."
     )
+    markup = {"inline_keyboard": buttons}
+    if edit and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+        )
+
+
+def _render_verify_settings_payload(config: dict) -> tuple[str, dict]:
+    """Build inline text and keyboard for Verification & Profile Gate toggles."""
+    def badge(flag: bool) -> str:
+        return "✅ ON" if flag else "❌ OFF"
+
+    av = bool(config.get("verify_avatar_enabled", True))
+    un = bool(config.get("verify_username_enabled", True))
+    nk = bool(config.get("verify_nickname_enabled", True))
+    cap = bool(config.get("verify_captcha_enabled", False))
+    ph = bool(config.get("verify_phone_enabled", False))
+    ip = bool(config.get("verify_ip_enabled", False))
+
+    text = (
+        "🛡️ <b>Verification &amp; Profile Gate</b>\n\n"
+        "Toggle <b>Account Profile</b> rules (no avatar/username = no entry) and "
+        "anti-fake verification methods individually or all at once:\n\n"
+        f"• Avatar Required: <b>{badge(av)}</b>\n"
+        f"• @Username Required: <b>{badge(un)}</b>\n"
+        f"• Valid Nickname Required: <b>{badge(nk)}</b>\n"
+        f"• 1. Captcha Code: <b>{badge(cap)}</b>\n"
+        f"• 2. Share Phone Number: <b>{badge(ph)}</b>\n"
+        f"• 3. Web IP Check: <b>{badge(ip)}</b>"
+    )
+    markup = {
+        "inline_keyboard": [
+            [
+                {"text": f"🖼 Avatar: {badge(av)}", "callback_data": "/toggleVerify avatar"},
+                {"text": f"🆔 @Username: {badge(un)}", "callback_data": "/toggleVerify username"},
+            ],
+            [
+                {"text": f"🏷 Nickname: {badge(nk)}", "callback_data": "/toggleVerify nickname"},
+            ],
+            [
+                {"text": f"1️⃣ Captcha Code: {badge(cap)}", "callback_data": "/toggleVerify captcha"},
+            ],
+            [
+                {"text": f"2️⃣ Share Number: {badge(ph)}", "callback_data": "/toggleVerify phone"},
+            ],
+            [
+                {"text": f"3️⃣ Web IP Check: {badge(ip)}", "callback_data": "/toggleVerify ip"},
+            ],
+            [
+                {"text": "🛡️ Enable All 3", "callback_data": "/toggleVerify all_on"},
+                {"text": "🔓 Disable All 3", "callback_data": "/toggleVerify all_off"},
+            ],
+            [{"text": "⬅️ Back to Admin", "callback_data": "/admin back"}],
+        ]
+    }
+    return text, markup
+
+
+async def handle_verify_settings(ctx: BotContext, *, edit: bool = True) -> None:
+    """Display interactive verification & profile check toggles to admins."""
+    if not await require_admin(ctx):
+        return
+    config = ctx.db.get_bot_config()
+    text, markup = _render_verify_settings_payload(config)
+    if edit and ctx.is_callback and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+        )
+
+
+async def handle_toggle_verify(ctx: BotContext) -> None:
+    """Toggle single or all verification/profile methods from Telegram admin inline menu."""
+    if not await require_admin(ctx):
+        return
+    target = ctx.args.strip().lower()
+    config = ctx.db.get_bot_config()
+
+    single_keys = {
+        "avatar": "verify_avatar_enabled",
+        "username": "verify_username_enabled",
+        "nickname": "verify_nickname_enabled",
+        "captcha": "verify_captcha_enabled",
+        "phone": "verify_phone_enabled",
+        "ip": "verify_ip_enabled",
+    }
+    if target in single_keys:
+        key = single_keys[target]
+        config = ctx.db.update_bot_config({key: not bool(config.get(key))})
+    elif target == "all_on":
+        config = ctx.db.update_bot_config(
+            {
+                "verify_captcha_enabled": True,
+                "verify_phone_enabled": True,
+                "verify_ip_enabled": True,
+            }
+        )
+    elif target == "all_off":
+        config = ctx.db.update_bot_config(
+            {
+                "verify_captcha_enabled": False,
+                "verify_phone_enabled": False,
+                "verify_ip_enabled": False,
+            }
+        )
+
+    await handle_verify_settings(ctx, edit=True)
 
 
 async def handle_web_panel_link(ctx: BotContext) -> None:

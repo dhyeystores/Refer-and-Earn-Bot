@@ -34,18 +34,17 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - `referral_require_referred_fsub`: Require the referred user to join Force-Sub before referral points credit.
   - `referral_require_referrer_fsub`: Require the **referrer** to also remain joined in all Force-Sub chats at reward time, or withhold points and alert them (`txt_referral_missed_fsub`).
 
-### D. 3-Method Anti-Fake User Verification
-- **1. Captcha Code (`verify_captcha_enabled`)**: Require users to solve a dynamically generated code with inline refresh support before accessing the bot or crediting referrals.
-- **2. Phone Number Verification (`verify_phone_enabled`)**:
-  - Require sharing an authentic Telegram contact matching the sender's `user_id` (anti-spoof).
-  - Toggle `verify_phone_block_duplicates` to block multiple Telegram accounts from reusing the same phone number.
-  - Restrict allowed dial prefixes via `verify_phone_allowed_prefixes` (e.g., `+91, +1`).
-- **3. Web IP Verification (`verify_ip_enabled`)**:
-  - Send users to a signed `/verify-ip?token=...` web check page using client IP and `x-vercel-ip-country` headers.
-  - Toggle `verify_ip_block_duplicates` to reject duplicate IPs across accounts.
-  - Restrict allowed ISO country codes via `verify_ip_allowed_countries` (e.g., `IN, US`).
-- **Enforced for Old & New Users**: Existing unverified users are gated just like new signups before using any feature.
-- **Per-User Verification Reset**: Reset any user's `captcha_verified`, `phone_verified`, and `ip_verified` flags via the Web Admin Panel (`POST /api/admin/users/{user_id}/reset-verify`) to force re-verification.
+### D. Account Profile Gate & 3-Method Anti-Fake User Verification
+- **Account Profile Gate (No Entry If Missing)**:
+  - **Avatar Check (`verify_avatar_enabled`)**: Uses `getUserProfilePhotos` to verify the user has a profile photo set.
+  - **Username Check (`verify_username_enabled`)**: Requires a Telegram `@username` on the account.
+  - **Nickname Check (`verify_nickname_enabled`, `verify_nickname_min_length`)**: Ensures a non-empty alphanumeric display name meeting minimum length.
+- **Toggle Methods One-at-a-Time or All-at-Once**: Enable any single method, any combination, or all 3 methods at once from the Web Admin Panel presets or Telegram `/admin` -> **🛡️ Verification & Profile Gate**:
+  - **1. Captcha Code (`verify_captcha_enabled`)**: Dynamic alphanumeric code with inline refresh before accessing the bot or crediting referrals.
+  - **2. Phone Number Verification (`verify_phone_enabled`)**: Authentic Telegram contact share (matching `user_id`), optional duplicate-phone blocking (`verify_phone_block_duplicates`), and dial-prefix filtering (`verify_phone_allowed_prefixes`).
+  - **3. Web IP Verification (`verify_ip_enabled`)**: Signed `/verify-ip?token=...` check with optional duplicate-IP blocking (`verify_ip_block_duplicates`) and allowed country ISO codes (`verify_ip_allowed_countries`).
+- **Enforced for Old & New Users**: Existing and new accounts alike are gated if they lack profile requirements, haven't joined Force-Sub, or haven't completed verification.
+- **Per-User Verification Reset**: Reset any user's profile, captcha, phone, and IP verification flags via the Web Admin Panel (`POST /api/admin/users/{user_id}/reset-verify`).
 
 ### E. Bot Commands, Dynamic Texts & Interactive FAQs
 - **Telegram Command Menu Manager (`setMyCommands`)**: Add, edit, reorder, or delete bot slash commands & descriptions from the **Bot Commands** tab, push updates via **Save & Sync to Telegram**, and toggle `auto_sync_commands` on `/start`.
@@ -57,7 +56,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **User Directory & Actions**: Search users by Telegram ID, name, `@username`, or wallet; filter by `All`, `Admins`, `Banned`, or `Has Wallet`.
 - **Per-User Controls**: Adjust points (`+/-`), ban/unban, promote/demote admins, reset verification flags, or send direct messages to any user from `/admin`.
 - **Telegram In-Chat Admin Commands**:
-  - `/admin` — Inline Admin Menu
+  - `/admin` — Inline Admin Menu (including **🛡️ Verification & Profile Gate** quick toggles)
   - `/panel` — Generate 15-minute Web Admin magic login link
   - `/AddAdmin` & `/RemoveAdmin` — Owner-only admin role management
   - `/ban` & `/unban` — User moderation
@@ -72,8 +71,9 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 
 ## 2. User Feature List
 
-### A. Onboarding, Welcome Bonus & Security Gates
-- **Instant Welcome Bonus**: New users receive a dynamic one-time `welcome_bonus` immediately on `/start` before joining Force-Sub chats or passing verification (with duplicate claim protection).
+### A. Onboarding, Profile Gate, Welcome Bonus & Security Gates
+- **Account Profile Gate**: Checks the user's Telegram **avatar**, **`@username`**, and **nickname** on entry; users missing required fields see a checklist with a **✅ Check Again** button (`/checkProfile`) before gaining entry.
+- **Instant Welcome Bonus**: Valid accounts receive a dynamic one-time `welcome_bonus` immediately on `/start` before joining Force-Sub chats or passing verification (with duplicate claim protection).
 - **Deep-Link Referral Attribution**: `/start <referrer_id>` links the user to their referrer (blocking self-referrals and duplicate attributions).
 - **Force-Sub Join Flow**: Guided prompt listing only the unjoined required public/private channels and groups with direct join/invite buttons and an instant **✅ Check** verification button (`/joined`).
 - **3-Step Verification Flow**:

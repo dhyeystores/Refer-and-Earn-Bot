@@ -92,6 +92,10 @@ EDITABLE_CONFIG_KEYS = {
     "verify_ip_enabled",
     "verify_ip_block_duplicates",
     "verify_ip_allowed_countries",
+    "verify_avatar_enabled",
+    "verify_username_enabled",
+    "verify_nickname_enabled",
+    "verify_nickname_min_length",
 }
 
 
@@ -451,9 +455,10 @@ async def admin_update_settings(
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"{key} must be numeric") from exc
             updates[key] = max(0.0, num)
-        elif key == "video_delete_seconds":
+        elif key in {"video_delete_seconds", "verify_nickname_min_length"}:
             try:
-                updates[key] = max(0, int(val))
+                num_i = int(val)
+                updates[key] = max(1, num_i) if key == "verify_nickname_min_length" else max(0, num_i)
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"{key} must be integer") from exc
         elif key in {
@@ -472,6 +477,9 @@ async def admin_update_settings(
             "verify_phone_block_duplicates",
             "verify_ip_enabled",
             "verify_ip_block_duplicates",
+            "verify_avatar_enabled",
+            "verify_username_enabled",
+            "verify_nickname_enabled",
             "maintenance_mode",
             "notify_owner_new_user",
             "notify_owner_withdrawal",
@@ -607,11 +615,13 @@ async def admin_reset_user_verification(
     _session: dict[str, Any] = Depends(require_dashboard_session),
     db: BotDatabase = Depends(get_db),
 ) -> dict[str, bool]:
-    """Reset captcha, phone, and IP verification flags for a user."""
+    """Reset profile, captcha, phone, and IP verification flags for a user."""
     db.users.update_one(
         {"telegram_id": user_id},
         {
             "$set": {
+                "profile_verified": False,
+                "has_avatar": None,
                 "captcha_verified": False,
                 "phone_verified": False,
                 "phone_number": None,
@@ -792,27 +802,3 @@ async def admin_test_bot(
         "✅ Bot test from Web Admin Panel succeeded!",
     )
     return {"ok": bool(res.get("ok")), "telegram_response": res}
-
-
-@router.post("/api/admin/users/{user_id}/reset-verify")
-async def admin_reset_user_verification(
-    user_id: int,
-    _session: dict[str, Any] = Depends(require_dashboard_session),
-    db: BotDatabase = Depends(get_db),
-) -> dict[str, bool]:
-    """Reset captcha, phone, and IP verification flags for a user."""
-    db.users.update_one(
-        {"telegram_id": user_id},
-        {
-            "$set": {
-                "captcha_verified": False,
-                "phone_verified": False,
-                "phone_number": None,
-                "ip_verified": False,
-                "verified_ip": None,
-                "verified_country": None,
-                "updated_at": utc_now(),
-            }
-        },
-    )
-    return {"ok": True}

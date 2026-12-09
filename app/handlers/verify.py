@@ -12,6 +12,134 @@ from app.handlers.common import BotContext, render_dynamic_text
 _CAPTCHA_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
+def _nickname_valid(
+    first_name: str | None, last_name: str | None, min_len: int
+) -> bool:
+    """Validate Telegram display name/nickname length and alphanumeric characters."""
+    nick = f"{first_name or ''} {last_name or ''}".strip()
+    if len(nick) < max(1, int(min_len)):
+        return False
+    return any(ch.isalnum() for ch in nick)
+
+
+async def evaluate_account_profile(
+    ctx: BotContext, config: dict[str, Any]
+) -> tuple[bool, list[str]]:
+    """Check user's avatar, @username, and nickname against enabled profile rules."""
+    req_avatar = bool(config.get("verify_avatar_enabled", True))
+    req_username = bool(config.get("verify_username_enabled", True))
+    req_nickname = bool(config.get("verify_nickname_enabled", True))
+    min_nick_len = max(1, int(config.get("verify_nickname_min_length", 2) or 2))
+
+    if not (req_avatar or req_username or req_nickname):
+        return True, []
+
+    lines: list[str] = []
+    all_ok = True
+    has_avatar: bool | None = None
+
+    if req_avatar:
+        res = await ctx.tg.get_user_profile_photos(ctx.user_id, limit=1)
+        total = (
+            int((res.get("result") or {}).get("total_count") or 0)
+            if res.get("ok")
+            else 0
+        )
+        has_avatar = total >= 1
+        if not has_avatar:
+            all_ok = False
+        lines.append(
+            f"{'✅' if has_avatar else '❌'} <b>Profile Photo (Avatar)</b>"
+        )
+
+    if req_username:
+        has_username = bool((ctx.username or "").strip())
+        if not has_username:
+            all_ok = False
+        lines.append(
+            f"{'✅' if has_username else '❌'} <b>Telegram @Username</b>"
+        )
+
+    if req_nickname:
+        has_nick = _nickname_valid(ctx.first_name, ctx.last_name, min_nick_len)
+        if not has_nick:
+            all_ok = False
+        lines.append(
+            f"{'✅' if has_nick else '❌'} <b>Valid Nickname</b> (min {min_nick_len} chars)"
+        )
+
+    ctx.db.update_profile_verification(
+        ctx.user_id,
+        profile_verified=all_ok,
+        has_avatar=has_avatar,
+    )
+    return all_ok, lines
+
+
+async def check_account_profile(
+    ctx: BotContext, config: dict[str, Any] | None = None
+) -> bool:
+    """Block non-admin access if required avatar, username, or nickname is missing."""
+    if ctx.db.is_user_admin(ctx.user_id):
+        return True
+
+    cfg = config or ctx.db.get_bot_config()
+    ok, lines = await evaluate_account_profile(ctx, cfg)
+    if ok:
+        return True
+
+    msg = render_dynamic_text(
+        cfg,
+        "txt_verify_profile_blocked",
+        ctx=ctx,
+        profile_checks="\n".join(lines),
+    )
+    markup = {
+        "inline_keyboard": [
+            [{"text": "✅ Check Again", "callback_data": "/checkProfile"}]
+        ]
+    }
+    await ctx.tg.send_message(
+        ctx.chat_id, msg, parse_mode="HTML", reply_markup=markup
+    )
+    return False
+
+
+async def handle_check_profile(ctx: BotContext) -> None:
+    """Re-verify avatar, username, and nickname when user taps '✅ Check Again'."""
+    config = ctx.db.get_bot_config()
+    ok, _ = await evaluate_account_profile(ctx, config)
+    if not ok:
+        if ctx.callback_query_id:
+            await ctx.tg.answer_callback_query(
+                ctx.callback_query_id,
+                "Please set your required Profile Photo / @Username / Nickname first.",
+                show_alert=True,
+            )
+        return
+
+    if ctx.callback_query_id:
+        await ctx.tg.answer_callback_query(ctx.callback_query_id)
+    if ctx.message_id:
+        await ctx.tg.delete_message(ctx.chat_id, ctx.message_id)
+
+    from app.handlers.common import check_required_channel
+    from app.handlers.user import (
+        award_welcome_bonus_if_eligible,
+        finalize_pending_referral_and_notify,
+        handle_home_menu,
+    )
+
+    await award_welcome_bonus_if_eligible(ctx, config)
+    if not await check_required_channel(ctx, config):
+        return
+    if not await run_verification_gate(ctx, config):
+        return
+
+    await handle_home_menu(ctx, show_welcome=True)
+    await finalize_pending_referral_and_notify(ctx, config)
+
+
 def generate_captcha_code(length: int = 6) -> str:
     """Generate a readable alphanumeric Captcha code without ambiguous chars."""
     return "".join(secrets.choice(_CAPTCHA_ALPHABET) for _ in range(length))
