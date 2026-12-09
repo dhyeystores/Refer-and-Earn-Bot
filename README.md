@@ -1,6 +1,6 @@
 # Refer and Earn Telegram Bot (Python + MongoDB Atlas + Vercel)
 
-A production-ready monetary **Refer & Earn Telegram Bot** built with **FastAPI**, **MongoDB Atlas (`pymongo`)**, **Telegram Webhooks**, and a single-file responsive **Web Admin Panel (`/admin`)** designed for **Vercel** serverless deployment.
+A production-ready monetary **Refer & Earn Telegram Bot** built with **FastAPI**, **MongoDB Atlas (`pymongo`)**, **Telegram Webhooks**, and a single-file responsive **Web Admin Panel (`/admin`)** designed for **Vercel** serverless deployment. Built & maintained by **[CommonThread](https://t.me/commonthread)**.
 
 Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNER_ID`). Everything else—branding, points/currency settings, welcome bonus, referral rules, periodic bonus, withdrawal limits, public/private Force-Sub channels & groups, 3-step anti-fake user verification, Telegram slash commands, every bot message & button label, interactive FAQs, admin roles, and maintenance mode—is stored dynamically in **MongoDB Atlas** and editable live from `/admin` without redeploying.
 
@@ -191,3 +191,9 @@ Run tests:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Credits
+
+- Developed & maintained by **[CommonThread](https://t.me/commonthread)** — join our Telegram channel for updates, custom bots, and support: https://t.me/commonthread
