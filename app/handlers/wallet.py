@@ -38,9 +38,10 @@ async def handle_profile(ctx: BotContext, edit: bool = False) -> None:
     markup = {
         "inline_keyboard": [
             [
-                {"text": f"🏦 {wallet_btn_txt} Wallet", "callback_data": "/setwallet"},
-                {"text": "📃 History", "callback_data": "/checkHistory"},
-            ]
+                {"text": f"💳 {wallet_btn_txt} Wallet", "callback_data": "/setwallet"},
+                {"text": "🕒 Activity", "callback_data": "/checkHistory"},
+            ],
+            [{"text": "← Menu", "callback_data": "/homeMenu back"}],
         ]
     }
 
@@ -72,7 +73,7 @@ async def handle_check_history(ctx: BotContext) -> None:
         hist_txt = "\n\n".join(f"{i}. {item}" for i, item in enumerate(items, start=1))
 
     txt = render_dynamic_text(config, "txt_history", ctx=ctx, history=hist_txt)
-    markup = {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "/profile back"}]]}
+    markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/profile back"}]]}
 
     if ctx.is_callback and ctx.message_id:
         await ctx.tg.edit_message_text(

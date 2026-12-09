@@ -21,7 +21,14 @@ async def handle_report_prompt(ctx: BotContext, edit: bool = False) -> None:
     config = ctx.db.get_bot_config()
     ctx.db.set_user_state(ctx.user_id, {"command": "/report"})
     txt = render_dynamic_text(config, "txt_support_prompt", ctx=ctx)
-    markup = {"inline_keyboard": [[{"text": "❓ FAQs", "callback_data": "/FAQs edit"}]]}
+    markup = {
+        "inline_keyboard": [
+            [
+                {"text": "❓ FAQs", "callback_data": "/FAQs edit"},
+                {"text": "← Menu", "callback_data": "/homeMenu back"},
+            ]
+        ]
+    }
 
     if edit and ctx.message_id:
         await ctx.tg.edit_message_text(
@@ -86,7 +93,7 @@ async def handle_faqs(ctx: BotContext) -> None:
                 min_withdraw=format_num(float(config.get("min_withdraw", 50.0))),
             )
             txt = f"<b>Frequently Asked Questions (FAQs)</b>\n\n➡️ <b>{q}</b>\n\n<b>Answer:</b> {a}"
-            markup = {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "/FAQs edit"}]]}
+            markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/FAQs edit"}]]}
             if ctx.is_callback and ctx.message_id:
                 await ctx.tg.edit_message_text(
                     ctx.chat_id, ctx.message_id, txt, parse_mode="HTML", reply_markup=markup
@@ -101,8 +108,8 @@ async def handle_faqs(ctx: BotContext) -> None:
         [{"text": f"{i + 1}. {f.get('question', '')}", "callback_data": f"/FAQs {i}"}]
         for i, f in enumerate(faqs)
     ]
-    buttons.append([{"text": "⬅️ Back", "callback_data": "/support edit"}])
-    txt = "<b>Frequently Asked Questions (FAQs)</b>"
+    buttons.append([{"text": "← Back", "callback_data": "/support edit"}])
+    txt = "<b>FAQs</b>"
     markup = {"inline_keyboard": buttons}
 
     if arg == "edit" and ctx.message_id:

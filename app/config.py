@@ -41,169 +41,148 @@ DEFAULT_ERROR_STICKER_ID = (
 )
 
 DEFAULT_WELCOME_MESSAGE = (
-    "🎉 <b>Hey {first_name}, Welcome to {bot_name}!</b>\n\n"
-    "Refer friends, claim daily bonuses, and withdraw your {coin_name} Points directly to your {wallet_type}."
+    "👋 <b>Hi {first_name}!</b>\n\n"
+    "Welcome to <b>{bot_name}</b>.\n\n"
+    "🪙 Points: <b>{balance} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
+    "🎁 Invite Reward: <b>{per_refer} {coin_name}</b> per referral\n\n"
+    "Choose an option below:"
 )
 
 DEFAULT_FAQS: list[dict[str, str]] = [
     {
-        "question": "How does the referral program work?",
-        "answer": "You get a unique referral link from the bot. Share this link with your friends. When they join and complete the required tasks, you earn {coin_name} Points.",
+        "question": "How do I earn points?",
+        "answer": "Invite friends using your link to earn <b>{per_refer} {coin_name}</b> each, and claim your bonus every {bonus_interval}h.",
     },
     {
-        "question": "Where can I find my referral link?",
-        "answer": "Click the <b>Referral</b> button in the menu or send /referral.",
+        "question": "How do withdrawals work?",
+        "answer": "Set your {wallet_type} in Balance, then tap Withdraw once you have at least <b>{min_withdraw} {coin_name}</b>.",
     },
     {
-        "question": "How many people can I refer?",
-        "answer": "There is <b>no limit!</b> The more people you refer, the more {coin_name} you earn.",
-    },
-    {
-        "question": "How can I get a free bonus?",
-        "answer": "Click the <b>Bonus</b> button or send /bonus every {bonus_interval} hour(s) to claim free {coin_name}.",
-    },
-    {
-        "question": "Can I withdraw my earnings?",
-        "answer": "Yes! Once your balance reaches <b>{min_withdraw} {coin_name}</b>, set your {wallet_type} and tap <b>Withdraw</b>.",
-    },
-    {
-        "question": "How do I contact support?",
-        "answer": "Click <b>Support</b> in the menu or send /support to message the admin directly.",
+        "question": "Need help with a payout?",
+        "answer": "Send a message right here in Support and an admin will reply to you directly.",
     },
 ]
 
 DEFAULT_COMMAND_TEXTS: dict[str, str] = {
-    # Reply keyboard button labels
-    "btn_profile": "👤 Profile",
+    # Clean button labels
+    "btn_profile": "💰 Balance",
     "btn_bonus": "🎁 Bonus",
-    "btn_referral": "👫 Referral",
-    "btn_withdraw": "📤 Withdraw",
-    "btn_support": "📞 Support",
-    "btn_statistics": "📊 Statistics",
-    "btn_admin_panel": "⚙️ Admin Panel",
+    "btn_referral": "🔗 Invite",
+    "btn_withdraw": "💸 Withdraw",
+    "btn_support": "💬 Support",
+    "btn_statistics": "📊 Stats",
+    "btn_admin_panel": "🛠 Admin",
     # Membership & Menu
     "txt_start_join_channels": (
-        "🎉 <b>Hey {first_name}, Welcome to {bot_name}!</b>\n\n"
-        "⚠️ To get started, join all the channels below.\n\n"
-        "Once you've joined them all, tap <b>✅ Joined</b> to continue! 🚀"
+        "👋 <b>Hi {first_name}!</b>\n\n"
+        "Please join the required channel(s) below, then tap <b>✅ Check</b> to continue."
     ),
-    "txt_menu_welcome": "🎉 <b>Welcome to {bot_name} Menu!</b>\n\nChoose an option below:",
+    "txt_menu_welcome": (
+        "<b>{bot_name}</b>\n\n"
+        "🪙 Points: <b>{balance} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
+        "👥 Referrals: <b>{referral_count}</b>"
+    ),
     "txt_help": (
-        "🤖 <b>{bot_name} Commands</b>\n\n"
-        "/start - Open main menu\n"
-        "/profile - View your {coin_name} points &amp; wallet\n"
-        "/bonus - Claim {bonus} {coin_name} every {bonus_interval}h\n"
-        "/referral - Your referral link &amp; earnings\n"
-        "/setwallet - Set your {wallet_type}\n"
-        "/withdraw - Withdraw {coin_name} to {wallet_type}\n"
-        "/support - Contact admin &amp; FAQs\n"
-        "/statistics - View bot statistics"
+        "<b>{bot_name} Commands</b>\n\n"
+        "/start — Main menu\n"
+        "/profile — Points &amp; wallet\n"
+        "/bonus — Claim {bonus} {coin_name}\n"
+        "/referral — Your invite link\n"
+        "/setwallet — Save {wallet_type}\n"
+        "/withdraw — Request payout\n"
+        "/support — Message admin"
     ),
     # Profile & History
     "txt_profile": (
-        "👤 <b>User:</b> <a href=\"tg://user?id={user_id}\">{full_name}</a>\n"
-        "🆔 <b>ID:</b> <code>{user_id}</code>\n\n"
-        "🪙 <b>Points / Balance:</b> <code>{balance} {coin_name}</code> ({currency_symbol}{fiat_value})\n"
+        "<b>Your Balance</b>\n\n"
+        "🪙 Available: <b>{balance} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
         "{locked_balance_line}"
-        "👥 <b>Referrals:</b> {referral_count} (Earned: {referral_earned} {coin_name})\n"
-        "💳 <b>{wallet_type}:</b> <code>{wallet}</code>"
+        "👥 Invited: <b>{referral_count}</b> ({referral_earned} {coin_name} earned)\n"
+        "💳 {wallet_type}: <code>{wallet}</code>"
     ),
-    "txt_history": "📃 <b>Transaction History [Recent 10]:</b>\n\n{history}",
-    "txt_history_empty": "History is Empty",
+    "txt_history": "<b>Recent Activity</b>\n\n{history}",
+    "txt_history_empty": "No recent activity yet.",
     # Bonus
     "txt_bonus_claimed": (
-        "🎁 <b>Congrats, You Received {bonus} {coin_name}!</b>\n\n"
-        "💰 Current Balance: <b>{balance} {coin_name}</b>\n"
-        "🔎 Check Back After {bonus_interval} Hour(s)"
+        "🎁 <b>+{bonus} {coin_name} added!</b>\n\n"
+        "Balance: <b>{balance} {coin_name}</b>"
     ),
     "txt_bonus_cooldown": (
-        "📛 <b>You Already Received Bonus In Last {bonus_interval} Hour(s)</b>\n\n"
-        "⏳ Come Back After: <b>{wait_hours}h {wait_minutes}m {wait_seconds}s</b>"
+        "⏳ Bonus already claimed.\n\n"
+        "Available again in <b>{wait_hours}h {wait_minutes}m {wait_seconds}s</b>."
     ),
-    "txt_bonus_disabled": "⛔ Bonus is currently disabled by admin.",
+    "txt_bonus_disabled": "Bonus is currently turned off.",
     # Referral
     "txt_referral": (
-        "👥 <b>Total Referrals:</b> {referral_count}\n\n"
-        "🎁 <b>Per Referral:</b> {per_refer} {coin_name}\n\n"
-        "💰 <b>Total Earned:</b> {referral_earned} {coin_name}\n\n"
-        "🚀 <b>Your Referral Link:</b>\n<code>{ref_link}</code>"
+        "🔗 <b>Invite &amp; Earn</b>\n\n"
+        "Earn <b>{per_refer} {coin_name}</b> for every friend who joins.\n\n"
+        "👥 Invited: <b>{referral_count}</b>\n"
+        "💰 Earned: <b>{referral_earned} {coin_name}</b>\n\n"
+        "<code>{ref_link}</code>"
     ),
-    "txt_referral_list": "📄 <b>Referral List [Recent 10]:</b>\n\n{referral_list}",
-    "txt_referral_list_empty": "Referral List is Empty",
-    "txt_referral_self": "❌ You just clicked on your own refer link!",
-    "txt_referral_already": "❌ You’ve already been referred!",
+    "txt_referral_list": "<b>Recent Invites</b>\n\n{referral_list}",
+    "txt_referral_list_empty": "No referrals yet.",
+    "txt_referral_self": "You cannot use your own referral link.",
+    "txt_referral_already": "Your account is already registered.",
     "txt_referral_pending_join": (
-        "🆕 New user on your referral link: {referred_link}\n\n"
-        "🎉 You'll receive <b>{per_refer} {coin_name}</b> once the user joins all channels!"
+        "👋 {referred_link} joined via your link. "
+        "You'll receive <b>{per_refer} {coin_name}</b> once they complete verification."
     ),
     "txt_referral_earned": (
-        "✅ <b>You Earned: {per_refer} {coin_name}</b>\n\n"
-        "<i>Successful Referral:</i> {referred_link}"
+        "🎉 <b>+{per_refer} {coin_name}</b> from {referred_link}!"
     ),
     # Wallet & Withdrawals
     "txt_set_wallet_prompt": (
-        "💳 <b>Enter Your {wallet_type}</b>\n\n"
-        "<i>Make sure it's accurate — payouts will be sent here.</i>\n\n"
-        "To Cancel: /cancel"
+        "💳 Send your <b>{wallet_type}</b> below (or /cancel):"
     ),
-    "txt_set_wallet_saved": "✅ Your {wallet_type} has been set to: <code>{wallet}</code>",
-    "txt_withdraw_disabled": "⛔ Withdrawals are currently disabled by admin.",
-    "txt_withdraw_no_balance": "❌ Insufficient balance to withdraw!",
-    "txt_withdraw_no_wallet": (
-        "❌ <b>{wallet_type} not set!</b>\n\n"
-        "➡️ Please add your {wallet_type} to request a withdrawal."
-    ),
+    "txt_set_wallet_saved": "✅ Saved {wallet_type}: <code>{wallet}</code>",
+    "txt_withdraw_disabled": "Withdrawals are currently paused.",
+    "txt_withdraw_no_balance": "You have no points available to withdraw yet.",
+    "txt_withdraw_no_wallet": "Please set your {wallet_type} before withdrawing.",
     "txt_withdraw_amount_prompt": (
-        "📤 <b>Enter Amount To Withdraw</b>\n\n"
-        "💰 Available: <code>{balance} {coin_name}</code>\n"
-        "📉 Min: <b>{min_withdraw} {coin_name}</b> | 📈 Max: <b>{max_withdraw} {coin_name}</b>\n\n"
-        "To Cancel: /cancel"
+        "💸 <b>Withdraw {coin_name}</b>\n\n"
+        "Available: <b>{balance} {coin_name}</b>\n"
+        "Limits: {min_withdraw} – {max_withdraw} {coin_name}\n\n"
+        "Enter the amount to withdraw (or /cancel):"
     ),
-    "txt_withdraw_invalid_amount": "❌ Invalid Withdraw Amount! Please enter a positive number.",
+    "txt_withdraw_invalid_amount": "Please enter a valid positive number.",
     "txt_withdraw_insufficient": (
-        "❌ <b>Insufficient balance to withdraw!</b>\n\n"
-        "💰 Available Balance: <b>{balance} {coin_name}</b>"
+        "Not enough points. Available: <b>{balance} {coin_name}</b>"
     ),
-    "txt_withdraw_below_min": "❌ Minimum withdrawal amount: <b>{min_withdraw} {coin_name}</b>",
-    "txt_withdraw_above_max": "❌ Maximum withdrawal amount: <b>{max_withdraw} {coin_name}</b>",
+    "txt_withdraw_below_min": "Minimum withdrawal is <b>{min_withdraw} {coin_name}</b>.",
+    "txt_withdraw_above_max": "Maximum withdrawal is <b>{max_withdraw} {coin_name}</b>.",
     "txt_withdraw_confirm": (
-        "📤 <b>Withdrawal Confirmation:</b>\n\n"
-        "💰 Withdrawal Amount: <b>{amount} {coin_name}</b> ({currency_symbol}{fiat_value})\n\n"
-        "💳 {wallet_type}: <code>{wallet}</code>"
+        "<b>Confirm Withdrawal</b>\n\n"
+        "Amount: <b>{amount} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
+        "{wallet_type}: <code>{wallet}</code>"
     ),
     "txt_withdraw_submitted": (
-        "☑️ <b>Withdrawal Request Sent To Admin!</b>\n\n"
-        "🔐 Added in Locked Balance: <b>{amount} {coin_name}</b>\n"
-        "🆔 Request ID: <code>{wid}</code>\n\n"
-        "⏳ Wait for approval by Admin."
+        "✅ <b>Request submitted</b> (<code>{wid}</code>)\n\n"
+        "{amount} {coin_name} is reserved until reviewed."
     ),
-    "txt_withdraw_cancelled": "❌ Withdrawal Request Cancelled!",
+    "txt_withdraw_cancelled": "Withdrawal cancelled.",
     "txt_withdraw_approved_user": (
-        "☑️ <b>Your Withdrawal Request Accepted!</b>\n\n"
-        "💰 Amount: <b>{amount} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
-        "➡️ Sent to {wallet_type}: <code>{wallet}</code>"
+        "✅ <b>Withdrawal Approved</b>\n\n"
+        "{amount} {coin_name} ({currency_symbol}{fiat_value}) sent to <code>{wallet}</code>."
     ),
     "txt_withdraw_rejected_user": (
-        "❌ <b>Your Withdrawal Request Rejected!</b>\n\n"
-        "💰 Amount: <b>{amount} {coin_name}</b> ({currency_symbol}{fiat_value})\n"
-        "➡️ Amount returned to your balance."
+        "❌ <b>Withdrawal Declined</b>\n\n"
+        "{amount} {coin_name} has been returned to your balance."
     ),
     # Support & Stats
     "txt_support_prompt": (
-        "📞 <b>Enter Your Support Message For Admin</b>\n\n"
-        "➡️ Any text or media message is accepted\n\n"
-        "To Cancel: /cancel"
+        "💬 <b>Support</b>\n\nSend your question or issue below and we'll reply shortly (or /cancel):"
     ),
-    "txt_support_sent": "✅ Message Has Been Sent To Admin!",
+    "txt_support_sent": "✅ Sent to support. We'll get back to you soon.",
     "txt_statistics": (
-        "📊 <b>Statistics of @{bot_username}</b>\n\n"
-        "👥 Total Users: <b>{total_users}</b>\n\n"
-        "📤 Total Withdrawal: <b>{total_withdrawn} {coin_name}</b>\n\n"
-        "👫 Total Successful Referrals: <b>{total_referrals}</b>"
+        "📊 <b>{bot_name} Stats</b>\n\n"
+        "👥 Users: <b>{total_users}</b>\n"
+        "💸 Total Paid: <b>{total_withdrawn} {coin_name}</b>\n"
+        "🔗 Referrals: <b>{total_referrals}</b>"
     ),
     # General
-    "txt_banned": "⛔ You are banned from using this bot.",
-    "txt_cancelled": "❌ Process Has Been Cancelled!",
+    "txt_banned": "⛔ Your account is suspended.",
+    "txt_cancelled": "Cancelled.",
 }
 
 DEFAULT_BOT_CONFIG: dict[str, object] = {
@@ -231,7 +210,7 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "do_log_bonus": False,
     "welcome_message": DEFAULT_WELCOME_MESSAGE,
     "menu_message": "Invite friends using your referral link to earn rewards!",
-    "share_text": "Join this Refer & Earn bot and start earning!",
+    "share_text": "Join and earn rewards!",
     "powered_by_text": "Dhyey Stores",
     "powered_by_url": "https://t.me/dhyeygotyou",
     "maintenance_mode": False,

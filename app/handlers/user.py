@@ -54,44 +54,66 @@ async def _finalize_pending_referral_and_notify(
     )
 
 
-async def handle_home_menu(ctx: BotContext, show_welcome: bool = False) -> None:
-    """Send the main reply-keyboard menu built dynamically from config texts."""
+async def handle_home_menu(
+    ctx: BotContext, show_welcome: bool = False, edit: bool = False
+) -> None:
+    """Send or edit a clean inline main menu card using dynamic button labels."""
     config = ctx.db.get_bot_config()
     texts = config.get("texts") or DEFAULT_COMMAND_TEXTS
 
     def btn(key: str) -> str:
         return str(texts.get(key) or DEFAULT_COMMAND_TEXTS[key])
 
-    keyboard: list[list[dict[str, str]]] = [
-        [{"text": btn("btn_profile")}, {"text": btn("btn_bonus")}],
-        [{"text": btn("btn_referral")}, {"text": btn("btn_withdraw")}],
-        [{"text": btn("btn_support")}, {"text": btn("btn_statistics")}],
+    inline_kb: list[list[dict[str, str]]] = [
+        [
+            {"text": btn("btn_profile"), "callback_data": "/profile"},
+            {"text": btn("btn_bonus"), "callback_data": "/bonus"},
+        ],
+        [
+            {"text": btn("btn_referral"), "callback_data": "/referral"},
+            {"text": btn("btn_withdraw"), "callback_data": "/withdraw"},
+        ],
+        [
+            {"text": btn("btn_support"), "callback_data": "/support"},
+            {"text": btn("btn_statistics"), "callback_data": "/statistics"},
+        ],
     ]
     if ctx.db.is_user_admin(ctx.user_id):
-        keyboard.insert(0, [{"text": btn("btn_admin_panel")}])
+        inline_kb.append([{"text": btn("btn_admin_panel"), "callback_data": "/admin"}])
 
     if show_welcome:
         bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
         coin_name = str(config.get("coin_name") or "PTS")
+        currency_symbol = str(config.get("currency_symbol") or "₹")
+        rate = float(config.get("coin_to_inr_rate", 1.0))
         wallet_type = str(config.get("wallet_type") or "UPI ID")
+        bal = float(ctx.user_doc.get("balance", 0.0))
+        per_refer = float(config.get("ref_bonus", 5.0))
         welcome_tpl = str(config.get("welcome_message") or DEFAULT_WELCOME_MESSAGE)
         text = render_template(
             welcome_tpl,
             bot_name=escape_html(bot_name),
             first_name=escape_html(ctx.first_name),
             coin_name=escape_html(coin_name),
+            currency_symbol=escape_html(currency_symbol),
+            fiat_value=format_num(bal * rate),
+            balance=format_num(bal),
+            per_refer=format_num(per_refer),
             wallet_type=escape_html(wallet_type),
             user_id=ctx.user_id,
         )
     else:
         text = render_dynamic_text(config, "txt_menu_welcome", ctx=ctx)
 
-    await ctx.tg.send_message(
-        ctx.chat_id,
-        text,
-        parse_mode="HTML",
-        reply_markup={"keyboard": keyboard, "resize_keyboard": True},
-    )
+    markup = {"inline_keyboard": inline_kb}
+    if edit and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id, ctx.message_id, text, parse_mode="HTML", reply_markup=markup
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id, text, parse_mode="HTML", reply_markup=markup
+        )
 
 
 async def handle_start(ctx: BotContext, is_new: bool) -> None:
@@ -204,13 +226,13 @@ async def handle_referral(ctx: BotContext, edit: bool = False) -> None:
     txt = render_dynamic_text(config, "txt_referral", ctx=ctx, ref_link=ref_link)
     buttons: list[list[dict[str, Any]]] = [
         [
-            {"text": "🔗 Copy Link", "copy_text": {"text": ref_link}},
-            {"text": "📤 Share", "url": share_url},
+            {"text": "📤 Share Link", "url": share_url},
+            {"text": "👥 Recent Invites", "callback_data": "/checkReferralList"},
         ],
-        [{"text": "📄 Referral List", "callback_data": "/checkReferralList"}],
+        [{"text": "← Menu", "callback_data": "/homeMenu back"}],
     ]
     if config.get("video_rewards_enabled"):
-        buttons.append([{"text": "🎬 Get My Video", "callback_data": "/getvideo"}])
+        buttons.insert(1, [{"text": "🎬 Video Rewards", "callback_data": "/getvideo"}])
 
     if edit and ctx.message_id:
         await ctx.tg.edit_message_text(
@@ -250,7 +272,7 @@ async def handle_check_referral_list(ctx: BotContext) -> None:
     txt = render_dynamic_text(
         config, "txt_referral_list", ctx=ctx, referral_list=list_txt
     )
-    markup = {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "/referral back"}]]}
+    markup = {"inline_keyboard": [[{"text": "← Back", "callback_data": "/referral back"}]]}
 
     if ctx.is_callback and ctx.message_id:
         await ctx.tg.edit_message_text(
@@ -323,6 +345,7 @@ async def handle_bonus(ctx: BotContext) -> None:
             balance=format_num(new_balance),
         ),
         parse_mode="HTML",
+        reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
     )
 
     public_log = str(config.get("public_log_channel") or "").strip()

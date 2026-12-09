@@ -215,7 +215,7 @@ def build_join_channels_keyboard(channels: list[str]) -> dict[str, Any]:
             row = []
     if row:
         rows.append(row)
-    rows.append([{"text": "✅ Joined", "callback_data": "/joined"}])
+    rows.append([{"text": "✅ Check", "callback_data": "/joined"}])
     return {"inline_keyboard": rows}
 
 

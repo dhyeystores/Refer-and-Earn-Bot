@@ -146,7 +146,7 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
 
     command_map = {
         "/start": lambda: user.handle_start(ctx, is_new),
-        "/homeMenu": lambda: user.handle_home_menu(ctx),
+        "/homeMenu": lambda: user.handle_home_menu(ctx, edit=is_edit),
         "/joined": lambda: user.handle_joined(ctx),
         "/help": lambda: user.handle_help(ctx),
         "/referral": lambda: user.handle_referral(ctx, edit=is_edit),

@@ -358,9 +358,9 @@ class ReferBotTests(unittest.TestCase):
         self.tg.chat_members[("@chan2", 201)] = "member"
         self.post_update(msg_update(201, "/start 100", first_name="U201", username="u201"))
         self.assertEqual(self.db.get_user(100)["balance"], 0.0)
-        self.assertTrue(any("join all" in m["text"].lower() for m in self.tg.sent_messages))
+        self.assertTrue(any("join the required" in m["text"].lower() for m in self.tg.sent_messages))
 
-        # User joins both channels and taps ✅ Joined -> referral credited & history added
+        # User joins both channels and taps ✅ Check -> referral credited & history added
         self.tg.chat_members[("@chan1", 201)] = "member"
         self.post_update(cb_update(201, "/joined", first_name="U201", username="u201"))
 
@@ -375,8 +375,8 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(len(ref_user["history"]), 1)
 
         # Referral menu & list
-        self.post_update(msg_update(100, "👫 Referral"))
-        self.assertIn("Total Referrals:</b> 1", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(100, "/referral"))
+        self.assertIn("Invited: <b>1</b>", self.tg.sent_messages[-1]["text"])
         self.post_update(cb_update(100, "/checkReferralList"))
         self.assertIn("U201", self.tg.edited_messages[-1]["text"])
 
@@ -384,15 +384,15 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(300, "/start"))
         self.tg.sent_messages.clear()
 
-        self.post_update(msg_update(300, "🎁 Bonus"))
-        self.assertIn("Congrats, You Received 10 PTS", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(300, "/bonus"))
+        self.assertIn("+10 PTS added!", self.tg.sent_messages[-1]["text"])
         u = self.db.get_user(300)
         self.assertEqual(u["balance"], 10.0)
         self.assertEqual(len(u["history"]), 1)
 
         # Immediate second claim hits cooldown
         self.post_update(msg_update(300, "/bonus"))
-        self.assertIn("Already Received Bonus", self.tg.sent_messages[-1]["text"])
+        self.assertIn("Bonus already claimed", self.tg.sent_messages[-1]["text"])
         self.assertEqual(self.db.get_user(300)["balance"], 10.0)
 
     def test_monetary_withdraw_confirm_lock_approve_and_reject(self) -> None:
@@ -401,8 +401,8 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(400, "/start"))
 
         # Zero balance check
-        self.post_update(msg_update(400, "📤 Withdraw"))
-        self.assertIn("Insufficient balance", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(400, "/withdraw"))
+        self.assertIn("no points available", self.tg.sent_messages[-1]["text"])
 
         # Credit 200 PTS via admin /ChangeBal
         self.post_update(msg_update(owner, "/ChangeBal", first_name="Owner"))
@@ -412,7 +412,7 @@ class ReferBotTests(unittest.TestCase):
 
         # Wallet required before withdrawal
         self.post_update(msg_update(400, "/withdraw"))
-        self.assertIn("not set", self.tg.sent_messages[-1]["text"])
+        self.assertIn("set your UPI ID", self.tg.sent_messages[-1]["text"])
 
         # Set wallet
         self.post_update(cb_update(400, "/setwallet"))
@@ -420,7 +420,7 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(self.db.get_user(400)["wallet"], "alice@upi")
 
         # Profile shows points, referrals, wallet; History shows admin credit
-        self.post_update(msg_update(400, "👤 Profile"))
+        self.post_update(cb_update(400, "/profile"))
         self.assertIn("200 PTS", self.tg.sent_messages[-1]["text"])
         self.post_update(cb_update(400, "/checkHistory"))
         self.assertIn("Admin:", self.tg.edited_messages[-1]["text"])
@@ -428,13 +428,13 @@ class ReferBotTests(unittest.TestCase):
         # Withdraw amount below min rejected
         self.post_update(msg_update(400, "/withdraw"))
         self.post_update(msg_update(400, "10"))
-        self.assertIn("Minimum withdrawal amount", self.tg.sent_messages[-1]["text"])
+        self.assertIn("Minimum withdrawal", self.tg.sent_messages[-1]["text"])
 
         # Valid withdraw amount (75 PTS) -> Confirmation -> Confirm -> Locked Balance
         self.post_update(msg_update(400, "/withdraw"))
         self.post_update(msg_update(400, "75"))
         confirm_msg = self.tg.sent_messages[-1]
-        self.assertIn("Withdrawal Confirmation", confirm_msg["text"])
+        self.assertIn("Confirm Withdrawal", confirm_msg["text"])
         wid1 = confirm_msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
 
         self.post_update(cb_update(400, f"/confirmWithdraw {wid1}"))
@@ -479,17 +479,17 @@ class ReferBotTests(unittest.TestCase):
 
         self.tg.sent_messages.clear()
         self.post_update(msg_update(600, "/profile"))
-        self.assertIn("banned", self.tg.sent_messages[-1]["text"].lower())
+        self.assertIn("suspended", self.tg.sent_messages[-1]["text"].lower())
 
         self.post_update(msg_update(500, "/unban"))
         self.post_update(msg_update(500, "600"))
 
         # FAQs and Support -> Reply
-        self.post_update(msg_update(600, "📞 Support"))
+        self.post_update(cb_update(600, "/support"))
         self.post_update(msg_update(600, "Help with payout", message_id=77))
         self.assertEqual(self.tg.copied_messages[-1]["chat_id"], owner)
         self.post_update(cb_update(600, "/FAQs edit"))
-        self.assertIn("Frequently Asked Questions", self.tg.edited_messages[-1]["text"])
+        self.assertIn("FAQs", self.tg.edited_messages[-1]["text"])
         self.post_update(cb_update(600, "/FAQs 0"))
         self.assertIn("Answer:", self.tg.edited_messages[-1]["text"])
 
@@ -498,8 +498,8 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(self.tg.copied_messages[-1]["chat_id"], 600)
 
         # Public statistics & owner stats
-        self.post_update(msg_update(600, "📊 Statistics"))
-        self.assertIn("Total Users:", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(600, "/statistics"))
+        self.assertIn("Users:", self.tg.sent_messages[-1]["text"])
         self.post_update(msg_update(owner, "/stats", first_name="Owner"))
         self.assertIn("Bot Live Stats", self.tg.sent_messages[-1]["text"])
 
@@ -536,8 +536,8 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(upd.status_code, 200)
 
         self.post_update(msg_update(900, "/start", first_name="Zoe"))
-        # Reply keyboard uses the renamed dynamic button label
-        kb = self.tg.sent_messages[-1]["reply_markup"]["keyboard"]
+        # Inline home menu uses the renamed dynamic button label
+        kb = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
         self.assertEqual(kb[0][0]["text"], "💰 My Points")
 
         # Clicking the renamed button routes to /profile and renders the custom template
