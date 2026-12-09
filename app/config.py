@@ -225,6 +225,10 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
         "Tap <b>Verify Connection</b> below, then return here and tap <b>✅ Check</b>."
     ),
     "txt_verify_ip_pending": "⏳ Verification not completed yet. Tap Verify Connection first.",
+    "txt_verify_ip_duplicate_blocked": (
+        "⛔ <b>Account Blocked</b>\n\n"
+        "A duplicate IP address was detected on your account. Multi-accounting is not allowed."
+    ),
     "txt_verify_passed": "✅ Verification complete!",
     "txt_verify_profile_blocked": (
         "⛔ <b>Access Denied — Profile Requirements Not Met</b>\n\n"

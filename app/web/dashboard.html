@@ -375,7 +375,7 @@
               <label class="check-row"><input type="checkbox" name="verify_phone_enabled" /> 2. Require Share Phone Number</label>
               <label class="check-row"><input type="checkbox" name="verify_phone_block_duplicates" /> Block Duplicate Phone Numbers</label>
               <label class="check-row"><input type="checkbox" name="verify_ip_enabled" /> 3. Enable Web IP Check (/verify-ip)</label>
-              <label class="check-row"><input type="checkbox" name="verify_ip_block_duplicates" /> Block Duplicate IP Addresses</label>
+              <label class="check-row"><input type="checkbox" name="verify_ip_block_duplicates" /> Auto-Ban & Block Duplicate IP Addresses</label>
             </div>
             <div class="form-grid">
               <div class="field"><label>Allowed Phone Dial Prefixes (comma-separated, e.g. +91, +1; empty = all)</label><input type="text" name="verify_phone_allowed_prefixes" placeholder="+91" /></div>
@@ -609,6 +609,7 @@
       txt_verify_phone_country: "Verification: Phone Region Block",
       txt_verify_ip: "Verification: Web IP Prompt",
       txt_verify_ip_pending: "Verification: IP Not Verified Yet Alert",
+      txt_verify_ip_duplicate_blocked: "Verification: Duplicate IP Auto-Block Notice",
       txt_verify_passed: "Verification: Completed Message",
       txt_verify_profile_blocked: "Account Profile Gate (No Avatar / @Username / Nickname)",
     };

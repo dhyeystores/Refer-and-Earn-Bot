@@ -18,7 +18,12 @@ from fastapi.responses import HTMLResponse
 from app.auth import verify_ip_verify_token
 from app.config import Settings, get_settings
 from app.db import BotDatabase, get_mongo_database
-from app.handlers.common import BotContext, ensure_commands_synced, escape_html
+from app.handlers.common import (
+    BotContext,
+    ensure_commands_synced,
+    escape_html,
+    render_dynamic_text,
+)
 from app.handlers.router import cleanup_due_deletes, process_update
 from app.handlers.verify import complete_verification_flow
 from app.telegram import TelegramClient
@@ -250,6 +255,17 @@ async def verify_ip_page(
     bot_username = str(config.get("bot_username") or "").strip().lstrip("@")
     bot_url = f"https://t.me/{bot_username}" if bot_username else ""
 
+    if user_doc.get("is_banned") and not db.is_user_admin(uid):
+        return HTMLResponse(
+            _render_verify_html(
+                "Account Blocked",
+                "Your account is suspended and cannot access verification.",
+                bot_url=bot_url,
+                ok=False,
+            ),
+            status_code=403,
+        )
+
     client_ip = _extract_client_ip(request)
     country = (request.headers.get("x-vercel-ip-country") or "").strip().upper()
 
@@ -269,13 +285,65 @@ async def verify_ip_page(
                 status_code=403,
             )
 
-    if config.get("verify_ip_block_duplicates", True):
+    if config.get("verify_ip_block_duplicates", True) and client_ip != "unknown":
         other = db.find_other_user_by_ip(client_ip, uid)
         if other:
+            if not db.is_user_admin(uid):
+                db.set_user_ban(uid, True)
+                db.users.update_one(
+                    {"telegram_id": uid},
+                    {
+                        "$set": {
+                            "pending_referrer_id": None,
+                            "pending_state": None,
+                            "ban_reason": "Duplicate IP address detected",
+                            "duplicate_ip": client_ip,
+                        }
+                    },
+                )
+                ctx_ban = BotContext(
+                    chat_id=chat_id,
+                    user_id=uid,
+                    first_name=str(user_doc.get("first_name") or "User"),
+                    last_name=user_doc.get("last_name"),
+                    username=user_doc.get("username"),
+                    message_id=None,
+                    text="",
+                    args="",
+                    reply_to_message=None,
+                    contact=None,
+                    is_callback=False,
+                    callback_query_id=None,
+                    user_doc=user_doc,
+                    db=db,
+                    tg=tg,
+                    settings=settings,
+                    public_base_url=_extract_base_url(request),
+                )
+                await tg.send_message(
+                    chat_id,
+                    render_dynamic_text(
+                        config, "txt_verify_ip_duplicate_blocked", ctx=ctx_ban
+                    ),
+                    parse_mode="HTML",
+                )
+                if settings.owner_id and uid != settings.owner_id:
+                    other_id = other.get("telegram_id")
+                    await tg.send_message(
+                        settings.owner_id,
+                        (
+                            "🛡️ <b>Duplicate IP Auto-Block</b>\n"
+                            f"• Blocked User: <code>{uid}</code>\n"
+                            f"• Existing User: <code>{other_id}</code>\n"
+                            f"• IP: <code>{escape_html(client_ip)}</code>"
+                        ),
+                        parse_mode="HTML",
+                    )
+
             return HTMLResponse(
                 _render_verify_html(
-                    "Duplicate Connection Detected",
-                    "Another account has already verified from this IP address.",
+                    "Duplicate IP Detected — Account Blocked",
+                    "Another account already verified from this IP address. Your account has been blocked.",
                     bot_url=bot_url,
                     ok=False,
                 ),

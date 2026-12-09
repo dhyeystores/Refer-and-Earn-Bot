@@ -752,36 +752,65 @@ class ReferBotTests(unittest.TestCase):
         verify_url = ip_prompt["reply_markup"]["inline_keyboard"][0][0]["url"]
         verify_token = parse_qs(urlparse(verify_url).query)["token"][0]
 
-        # Blocked country (US) & duplicate IP (10.0.0.1) rejected with 403
+        # Blocked country (US) & duplicate IP (10.0.0.1) rejected with 403;
+        # duplicate IP immediately bans user 1001 so switching IP later is also blocked!
         bad_country = self.client.get(
             f"/verify-ip?token={verify_token}",
             headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "US"},
         )
         self.assertEqual(bad_country.status_code, 403)
+        self.assertFalse(self.db.get_user(1001)["is_banned"])
 
         dup_ip = self.client.get(
             f"/verify-ip?token={verify_token}",
             headers={"x-forwarded-for": "10.0.0.1", "x-vercel-ip-country": "IN"},
         )
         self.assertEqual(dup_ip.status_code, 403)
+        self.assertTrue(self.db.get_user(1001)["is_banned"])
+        self.assertIsNone(self.db.get_user(1001).get("pending_referrer_id"))
+        self.assertEqual(self.db.get_user(1000)["referral_count"], 0)
 
-        # Unique IN IP passes, completes verification, sends menu, and credits referrer 1000
-        ok_ip = self.client.get(
+        # Retry from a new IP & Telegram /start both blocked because 1001 is banned
+        retry_ip = self.client.get(
             f"/verify-ip?token={verify_token}",
             headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN"},
         )
+        self.assertEqual(retry_ip.status_code, 403)
+        self.post_update(msg_update(1001, "/start", first_name="RealUser"))
+        self.assertIn("suspended", self.tg.sent_messages[-1]["text"])
+
+        # Clean user 1002 passes Captcha + Phone + unique IN IP -> verified & credits referrer 1000
+        self.post_update(msg_update(1002, "/start 1000", first_name="CleanUser", username="clean1002"))
+        code_1002 = self.db.get_user(1002)["pending_state"]["code"]
+        self.post_update(msg_update(1002, code_1002, first_name="CleanUser", username="clean1002"))
+        self.post_update(
+            msg_update(
+                1002,
+                "",
+                first_name="CleanUser",
+                username="clean1002",
+                contact={"user_id": 1002, "phone_number": "+917777777777"},
+            )
+        )
+        ip_prompt_2 = self.tg.sent_messages[-1]
+        verify_url_2 = ip_prompt_2["reply_markup"]["inline_keyboard"][0][0]["url"]
+        verify_token_2 = parse_qs(urlparse(verify_url_2).query)["token"][0]
+        ok_ip = self.client.get(
+            f"/verify-ip?token={verify_token_2}",
+            headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN"},
+        )
         self.assertEqual(ok_ip.status_code, 200)
-        self.assertTrue(self.db.get_user(1001)["ip_verified"])
+        self.assertTrue(self.db.get_user(1002)["ip_verified"])
         self.assertEqual(self.db.get_user(1000)["referral_count"], 1)
         self.assertEqual(self.db.get_user(1000)["balance"], 10.0)
 
         # Admin reset-verify clears flags
-        rst = self.client.post("/api/admin/users/1001/reset-verify")
+        rst = self.client.post("/api/admin/users/1002/reset-verify")
         self.assertEqual(rst.status_code, 200)
-        u1001 = self.db.get_user(1001)
-        self.assertFalse(u1001["captcha_verified"])
-        self.assertFalse(u1001["phone_verified"])
-        self.assertFalse(u1001["ip_verified"])
+        u1002 = self.db.get_user(1002)
+        self.assertFalse(u1002["captcha_verified"])
+        self.assertFalse(u1002["phone_verified"])
+        self.assertFalse(u1002["ip_verified"])
 
     def test_force_sub_public_private_channels_and_groups(self) -> None:
         self._authenticate_dashboard()
