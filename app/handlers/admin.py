@@ -35,7 +35,6 @@ async def handle_admin_panel(ctx: BotContext, edit: bool = False) -> None:
     buttons = [
         [{"text": "🌐 Open Web Admin Panel", "callback_data": "/panel"}],
         [{"text": "🛡️ Verification & Profile Gate", "callback_data": "/verifySettings"}],
-        [{"text": "🎙️ Broadcast", "callback_data": "/broadcast"}],
         [
             {"text": "⚠️ Ban", "callback_data": "/ban"},
             {"text": "🔓 Unban", "callback_data": "/unban"},

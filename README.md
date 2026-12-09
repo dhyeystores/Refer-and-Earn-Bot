@@ -13,7 +13,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Two Login Methods**:
   - **First-Time Browser Setup**: Verified using `OWNER_ID` + `BOT_TOKEN` to initialize the dashboard password.
   - **One-Click Telegram Magic Link**: Run `/panel` (or tap **Open Web Admin Panel** in `/admin`) inside Telegram to receive a 15-minute signed login URL.
-- **Dashboard Password Management**: Change the admin dashboard password anytime from the **Broadcast & Auth** tab.
+- **Dashboard Password Management**: Change the admin dashboard password anytime from the **Security & Auth** tab.
 - **Live Overview & Diagnostics**:
   - Real-time metrics: total users, banned users, admin count, total global referrals, total available points, pending withdrawals, total withdrawn points, total requests, and webhook status.
   - **Test Bot** button (`POST /api/admin/test-bot`) to verify Telegram `getMe` connectivity and bot token validity.
@@ -64,7 +64,6 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - `/ChangeBonus`, `/ReferBonus`, `/MinWith` — Quick in-chat rate updates
   - `/pending`, `/approve <wid>`, `/decline <wid>` — In-chat payout processing
   - `/contactuser` & `/reply <user_id>` — Direct user messaging and support ticket replies
-  - `/broadcast` & Web Broadcast — Send HTML announcements to all registered users
 - **System Controls & Optional Video Rewards**: Configure `log_chat_id` + optional `log_topic_id` to route bot logs (new users, referrals, payouts, duplicate-IP bans, support) to a **Channel**, **Group**, **Forum Topic**, or **User PM**; toggle `maintenance_mode`, `notify_owner_new_user`, `notify_owner_withdrawal`, `do_log_bonus`, and optional referral-gated `/getvideo` tiers with `protect_content` + auto-delete timers.
 
 ---

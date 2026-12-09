@@ -261,7 +261,7 @@
       <button class="nav-btn" data-tab="withdrawals">💳 Withdrawals</button>
       <button class="nav-btn" data-tab="users">👥 Users & Points</button>
       <button class="nav-btn" data-tab="videos">🎬 Video Rewards</button>
-      <button class="nav-btn" data-tab="broadcast">📢 Broadcast & Auth</button>
+      <button class="nav-btn" data-tab="security">🔐 Security & Auth</button>
       <div class="sidebar-foot">
         <button class="btn btn-ghost btn-sm" style="width:100%" onclick="logout()">Sign Out</button>
       </div>
@@ -517,17 +517,8 @@
         </div>
       </section>
 
-      <!-- BROADCAST & SECURITY TAB -->
-      <section id="tab-broadcast" class="tab-panel hidden">
-        <div class="card">
-          <h3>📢 Broadcast Announcement</h3>
-          <p class="hint">Sends a message to all registered users in MongoDB.</p>
-          <div class="field">
-            <textarea id="broadcastText" placeholder="Write your announcement message..."></textarea>
-          </div>
-          <button class="btn" onclick="sendBroadcast()">Send Broadcast to All Users</button>
-        </div>
-
+      <!-- SECURITY & AUTH TAB -->
+      <section id="tab-security" class="tab-panel hidden">
         <div class="card">
           <h3>🔐 Change Dashboard Password</h3>
           <div class="field" style="max-width:340px">
@@ -1258,22 +1249,6 @@
         });
         showToast(is_admin ? "Promoted to admin" : "Removed admin");
         await loadUsers();
-      } catch (err) {
-        showToast("Error: " + err.message);
-      }
-    }
-
-    async function sendBroadcast() {
-      const text = document.getElementById("broadcastText").value.trim();
-      if (!text) return showToast("Enter a message first.");
-      if (!confirm("Send this broadcast to ALL registered users?")) return;
-      try {
-        const res = await api("/api/admin/broadcast", {
-          method: "POST",
-          body: JSON.stringify({ text }),
-        });
-        document.getElementById("broadcastText").value = "";
-        showToast(`Broadcast sent: ${res.sent}/${res.total} succeeded`);
       } catch (err) {
         showToast("Error: " + err.message);
       }

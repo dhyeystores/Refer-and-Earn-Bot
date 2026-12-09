@@ -1080,6 +1080,14 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
         self.assertIn("Your Balance", self.tg.sent_messages[-1]["text"])
 
+        # /admin inline menu & Web Dashboard must not include a Broadcast button
+        self.post_update(msg_update(owner, "/admin", first_name="Owner"))
+        admin_kb = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
+        admin_cbs = [btn.get("callback_data") for row in admin_kb for btn in row]
+        self.assertNotIn("/broadcast", admin_cbs)
+        dash_html = self.client.get("/admin").text
+        self.assertNotIn("sendBroadcast", dash_html)
+
         # Disable all 3 at once, then turn on Phone only
         self.post_update(cb_update(owner, "/toggleVerify all_off", first_name="Owner"))
         self.post_update(cb_update(owner, "/toggleVerify phone", first_name="Owner"))
