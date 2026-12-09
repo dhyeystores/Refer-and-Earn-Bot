@@ -13,7 +13,6 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Two Login Methods**:
   - **First-Time Browser Setup**: Verified using `OWNER_ID` + `BOT_TOKEN` to initialize the dashboard password.
   - **One-Click Telegram Magic Link**: Run `/panel` (or tap **Open Web Admin Panel** in `/admin`) inside Telegram to receive a 15-minute signed login URL.
-- **Dashboard Password Management**: Change the admin dashboard password anytime from the **Security & Auth** tab.
 - **Live Overview & Diagnostics**:
   - Real-time metrics: total users, banned users, admin count, total global referrals, total available points, pending withdrawals, total withdrawn points, total requests, and webhook status.
   - **Test Bot** button (`POST /api/admin/test-bot`) to verify Telegram `getMe` connectivity and bot token validity.

@@ -198,10 +198,6 @@ class LoginPayload(BaseModel):
     password: str
 
 
-class PasswordChangePayload(BaseModel):
-    new_password: str = Field(min_length=6)
-
-
 class BalanceUpdatePayload(BaseModel):
     mode: str = Field(pattern="^(add|set)$")
     amount: float
@@ -233,6 +229,37 @@ class PromoCreatePayload(BaseModel):
     expires_hours: float = Field(default=0.0, ge=0.0)
 
 
+def _record_admin_ip(request: Request, db: BotDatabase, uid: int) -> None:
+    """Record admin IP & GeoIP2 region when logging into the panel without blocking."""
+    if not uid or not db.get_user(uid):
+        return
+    client_ip = ""
+    for header in ("x-vercel-proxied-for", "x-real-ip", "x-forwarded-for"):
+        raw = (request.headers.get(header) or "").split(",")[0].strip()
+        if raw:
+            client_ip = raw
+            break
+    if not client_ip and request.client:
+        client_ip = request.client.host
+    if not client_ip or client_ip in {"unknown", "testclient"}:
+        return
+    country = (request.headers.get("x-vercel-ip-country") or "").strip().upper()
+    geo = resolve_ip_region(
+        client_ip,
+        header_country=country,
+        header_region=request.headers.get("x-vercel-ip-country-region") or "",
+        header_city=request.headers.get("x-vercel-ip-city") or "",
+    )
+    db.mark_ip_verified(
+        uid,
+        client_ip,
+        geo.get("country_code") or country,
+        region=geo.get("label") or "",
+        city=geo.get("city") or "",
+        country_name=geo.get("country_name") or "",
+    )
+
+
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_dashboard_page(
     request: Request,
@@ -244,6 +271,7 @@ async def admin_dashboard_page(
     if token:
         uid = verify_magic_login_token(token, db, settings)
         if uid is not None:
+            _record_admin_ip(request, db, uid)
             resp = RedirectResponse(url="/admin", status_code=302)
             session_tok = create_session_token(db, settings, actor=f"tg:{uid}")
             _set_session_cookie(resp, request, session_tok)
@@ -323,6 +351,8 @@ async def auth_login(
     if not verify_password(payload.password, stored_hash):
         raise HTTPException(status_code=401, detail="Invalid password.")
 
+    if settings.owner_id:
+        _record_admin_ip(request, db, settings.owner_id)
     session_tok = create_session_token(db, settings, actor="admin")
     _set_session_cookie(response, request, session_tok)
     return {"ok": True}
@@ -332,29 +362,6 @@ async def auth_login(
 async def auth_logout(response: Response) -> dict[str, bool]:
     """Clear the admin session cookie."""
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
-    return {"ok": True}
-
-
-@router.post("/api/admin/auth/password")
-async def auth_change_password(
-    payload: PasswordChangePayload,
-    request: Request,
-    response: Response,
-    _session: dict[str, Any] = Depends(require_dashboard_session),
-    settings: Settings = Depends(get_settings),
-    db: BotDatabase = Depends(get_db),
-) -> dict[str, bool]:
-    """Update the dashboard password and rotate session secret."""
-    import secrets
-
-    db.update_bot_config(
-        {
-            "admin_panel_password_hash": hash_password(payload.new_password),
-            "session_secret": secrets.token_hex(32),
-        }
-    )
-    new_tok = create_session_token(db, settings, actor="admin")
-    _set_session_cookie(response, request, new_tok)
     return {"ok": True}
 
 

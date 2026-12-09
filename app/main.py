@@ -393,7 +393,8 @@ async def _run_ip_checks(
     tg: TelegramClient,
     settings: Settings,
 ) -> tuple[bool, str, str, tuple[int, str, str] | None]:
-    if user_doc.get("is_banned") and not db.is_user_admin(uid):
+    is_admin = db.is_user_admin(uid)
+    if user_doc.get("is_banned") and not is_admin:
         return (
             False,
             "",
@@ -403,6 +404,10 @@ async def _run_ip_checks(
 
     client_ip = _extract_client_ip(request)
     country = (request.headers.get("x-vercel-ip-country") or "").strip().upper()
+
+    # Admins verify/record their IP & region without ever being blocked by filters or duplicate rules
+    if is_admin:
+        return True, client_ip, country, None
 
     allowed_countries_raw = str(config.get("verify_ip_allowed_countries") or "").strip()
     if allowed_countries_raw:
@@ -607,7 +612,8 @@ async def verify_ip_submit(
 
     dev_hash = payload.device_hash.strip()[:128]
     if (
-        config.get("verify_device_fingerprint_enabled", True)
+        not db.is_user_admin(uid)
+        and config.get("verify_device_fingerprint_enabled", True)
         and config.get("verify_ip_block_duplicates", True)
         and dev_hash
     ):

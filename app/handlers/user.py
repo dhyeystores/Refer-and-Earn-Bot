@@ -239,6 +239,9 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
         return
 
     await handle_home_menu(ctx, show_welcome=True)
+    from app.handlers.verify import send_admin_ip_verify_prompt_if_needed
+
+    await send_admin_ip_verify_prompt_if_needed(ctx, config)
     await finalize_pending_referral_and_notify(ctx, config)
 
 
@@ -275,6 +278,9 @@ async def handle_joined(ctx: BotContext) -> None:
         return
 
     await handle_home_menu(ctx, show_welcome=True)
+    from app.handlers.verify import send_admin_ip_verify_prompt_if_needed
+
+    await send_admin_ip_verify_prompt_if_needed(ctx, config)
     await finalize_pending_referral_and_notify(ctx, config)
 
 

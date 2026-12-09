@@ -1386,6 +1386,55 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(5000, "/top", first_name="Leader", username="leader5000"))
         self.assertIn("Slow down", self.tg.sent_messages[-1]["text"])
 
+    def test_no_password_change_and_nonblocking_admin_ip_verify(self) -> None:
+        self._authenticate_dashboard()
+        # 1) Change Dashboard Password UI & API endpoint are removed
+        dash = self.client.get("/admin").text
+        self.assertNotIn("changeDashboardPassword", dash)
+        self.assertNotIn("Change Dashboard Password", dash)
+        pw_res = self.client.post("/api/admin/auth/password", json={"new_password": "newpass123"})
+        self.assertIn(pw_res.status_code, (404, 405))
+
+        # 2) Admin /start with verify_ip_enabled is NEVER blocked, yet gets non-blocking IP check
+        self.client.put(
+            "/api/admin/settings",
+            json={
+                "verify_ip_enabled": True,
+                "verify_ip_allowed_countries": "IN",
+                "verify_ip_block_vpn": True,
+                "verify_ip_block_duplicates": True,
+            },
+        )
+        owner = self.settings.owner_id
+        self.post_update(msg_update(owner, "/start", first_name="Owner", username="owner"))
+        # Home Menu sent immediately (not blocked) AND non-blocking Verify Admin IP prompt sent
+        self.assertTrue(
+            any("Welcome" in m["text"] and "keyboard" in (m.get("reply_markup") or {}) for m in self.tg.sent_messages)
+        )
+        admin_ip_msg = [m for m in self.tg.sent_messages if "Verify Admin IP" in str(m.get("reply_markup"))]
+        self.assertTrue(len(admin_ip_msg) >= 1)
+        url = admin_ip_msg[-1]["reply_markup"]["inline_keyboard"][0][0]["url"]
+        tok = parse_qs(urlparse(url).query)["token"][0]
+
+        # Even from VPN / disallowed country / duplicate device, admin IP is recorded and NOT blocked
+        res = self.client.post(
+            "/verify-ip",
+            json={"token": tok, "device_hash": "admin_dev"},
+            headers={
+                "x-forwarded-for": "10.0.99.9",
+                "x-vercel-ip-country": "US",
+                "x-vercel-ip-country-region": "CA",
+                "x-vercel-ip-city": "Mountain View",
+                "x-vpn-detected": "1",
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        owner_doc = self.db.get_user(owner)
+        self.assertTrue(owner_doc["ip_verified"])
+        self.assertEqual(owner_doc["verified_ip"], "10.0.99.9")
+        self.assertEqual(owner_doc["verified_region"], "Mountain View, CA, US")
+        self.assertFalse(owner_doc["is_banned"])
+
 
 if __name__ == "__main__":
     unittest.main()

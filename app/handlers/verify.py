@@ -214,6 +214,37 @@ async def _send_ip_prompt(ctx: BotContext, config: dict[str, Any]) -> None:
     )
 
 
+async def send_admin_ip_verify_prompt_if_needed(
+    ctx: BotContext, config: dict[str, Any] | None = None
+) -> None:
+    """Send a non-blocking IP verification link to unverified admins when IP check is on."""
+    if not ctx.db.is_user_admin(ctx.user_id):
+        return
+    cfg = config or ctx.db.get_bot_config()
+    if not cfg.get("verify_ip_enabled"):
+        return
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    if user.get("ip_verified"):
+        return
+
+    base_url = ctx.public_base_url or str(cfg.get("public_base_url") or "").rstrip("/")
+    token = create_ip_verify_token(
+        ctx.db, ctx.settings, ctx.user_id, ctx.chat_id
+    )
+    buttons: list[list[dict[str, str]]] = []
+    if base_url:
+        verify_url = f"{base_url}/verify-ip?token={token}"
+        buttons.append([{"text": "🌐 Verify Admin IP", "url": verify_url}])
+    if not buttons:
+        return
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        "🛡️ <b>Admin IP Check</b>\n\nTap below to verify and record your IP &amp; region (admins are never blocked).",
+        parse_mode="HTML",
+        reply_markup={"inline_keyboard": buttons},
+    )
+
+
 async def run_verification_gate(
     ctx: BotContext, config: dict[str, Any] | None = None
 ) -> bool:

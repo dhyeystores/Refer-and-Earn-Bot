@@ -262,7 +262,6 @@
       <button class="nav-btn" data-tab="users">👥 Users & Points</button>
       <button class="nav-btn" data-tab="engage">🎟 Promo & Tasks</button>
       <button class="nav-btn" data-tab="videos">🎬 Video Rewards</button>
-      <button class="nav-btn" data-tab="security">🔐 Security & Auth</button>
       <div class="sidebar-foot">
         <button class="btn btn-ghost btn-sm" style="width:100%" onclick="logout()">Sign Out</button>
       </div>
@@ -565,18 +564,6 @@
           <div style="margin-top:14px">
             <button class="btn" type="button" onclick="saveVideoSettings()">💾 Save Video Rewards</button>
           </div>
-        </div>
-      </section>
-
-      <!-- SECURITY & AUTH TAB -->
-      <section id="tab-security" class="tab-panel hidden">
-        <div class="card">
-          <h3>🔐 Change Dashboard Password</h3>
-          <div class="field" style="max-width:340px">
-            <label>New Password (min 6 chars)</label>
-            <input type="password" id="newDashPassword" minlength="6" />
-          </div>
-          <button class="btn" onclick="changeDashboardPassword()">Update Password</button>
         </div>
       </section>
     </main>
@@ -1437,21 +1424,6 @@
         });
         showToast(is_admin ? "Promoted to admin" : "Removed admin");
         await loadUsers();
-      } catch (err) {
-        showToast("Error: " + err.message);
-      }
-    }
-
-    async function changeDashboardPassword() {
-      const new_password = document.getElementById("newDashPassword").value;
-      if (new_password.length < 6) return showToast("Password must be at least 6 characters.");
-      try {
-        await api("/api/admin/auth/password", {
-          method: "POST",
-          body: JSON.stringify({ new_password }),
-        });
-        document.getElementById("newDashPassword").value = "";
-        showToast("Dashboard password updated!");
       } catch (err) {
         showToast("Error: " + err.message);
       }
