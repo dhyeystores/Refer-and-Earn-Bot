@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import DEFAULT_COMMAND_TEXTS, Settings
 from app.db import BotDatabase
-from app.handlers import admin, support, user, verify, wallet
+from app.handlers import admin, engage, support, user, verify, wallet
 from app.handlers.common import (
     BotContext,
     check_required_channel,
@@ -34,6 +34,8 @@ _COMMAND_ALIASES = {
     "/report": "/support",
     "/faqs": "/FAQs",
     "/webadmin": "/panel",
+    "/leaderboard": "/top",
+    "/claimtask": "/claimTask",
     "/checkprofile": "/checkProfile",
     "/verifysettings": "/verifySettings",
     "/toggleverify": "/toggleVerify",
@@ -58,6 +60,9 @@ def _parse_command(raw_text: str, config: dict[str, Any]) -> tuple[str, str]:
         str(texts.get("btn_withdraw") or DEFAULT_COMMAND_TEXTS["btn_withdraw"]).strip().lower(): "/withdraw",
         str(texts.get("btn_support") or DEFAULT_COMMAND_TEXTS["btn_support"]).strip().lower(): "/support",
         str(texts.get("btn_statistics") or DEFAULT_COMMAND_TEXTS["btn_statistics"]).strip().lower(): "/statistics",
+        str(texts.get("btn_leaderboard") or DEFAULT_COMMAND_TEXTS["btn_leaderboard"]).strip().lower(): "/top",
+        str(texts.get("btn_tasks") or DEFAULT_COMMAND_TEXTS["btn_tasks"]).strip().lower(): "/tasks",
+        str(texts.get("btn_redeem") or DEFAULT_COMMAND_TEXTS["btn_redeem"]).strip().lower(): "/redeem",
         str(texts.get("btn_admin_panel") or DEFAULT_COMMAND_TEXTS["btn_admin_panel"]).strip().lower(): "/admin",
     }
     if lower in button_map:
@@ -101,6 +106,7 @@ async def _dispatch_pending_state(ctx: BotContext, state: dict[str, Any]) -> Non
     state_handlers = {
         "/wallet": lambda: wallet.handle_wallet_reply(ctx),
         "/onWithdraw": lambda: wallet.handle_withdraw_amount_reply(ctx),
+        "/redeem": lambda: engage.handle_redeem_reply(ctx),
         "/verifyCaptcha": lambda: verify.handle_captcha_reply(ctx, state),
         "/verifyPhone": lambda: verify.handle_phone_reply(ctx),
         "/report": lambda: support.handle_report_reply(ctx),
@@ -142,6 +148,10 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
         "/checkrefs": lambda: user.handle_checkrefs(ctx),
         "/getvideo": lambda: user.handle_getvideo(ctx),
         "/bonus": lambda: user.handle_bonus(ctx),
+        "/top": lambda: engage.handle_leaderboard(ctx),
+        "/redeem": lambda: engage.handle_redeem(ctx),
+        "/tasks": lambda: engage.handle_tasks(ctx),
+        "/claimTask": lambda: engage.handle_claim_task(ctx),
         "/profile": lambda: wallet.handle_profile(ctx, edit=is_edit),
         "/checkHistory": lambda: wallet.handle_check_history(ctx),
         "/setwallet": lambda: wallet.handle_setwallet(ctx),
@@ -275,6 +285,20 @@ async def process_update(
             )
             await tg.send_message(ctx.chat_id, maint_msg)
             return
+
+        if not is_admin:
+            allowed_rl = db.check_rate_limit(
+                ctx.user_id,
+                min_cooldown_seconds=float(config.get("rate_limit_cooldown_seconds", 0.0) or 0.0),
+                max_per_minute=int(config.get("rate_limit_max_per_minute", 30) or 0),
+            )
+            if not allowed_rl:
+                await tg.send_message(
+                    ctx.chat_id,
+                    render_dynamic_text(config, "txt_rate_limited", ctx=ctx),
+                    parse_mode="HTML",
+                )
+                return
 
         pending_state = user_doc.get("pending_state")
         pending_cmd = str((pending_state or {}).get("command") or "")

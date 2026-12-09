@@ -515,3 +515,62 @@ def get_admin_log_target(
         default_thread_id=config.get("log_topic_id"),
         fallback_chat_id=fallback_chat_id,
     )
+
+
+async def run_referral_clawback_for_user(
+    db: BotDatabase,
+    tg: TelegramClient,
+    config: dict[str, Any],
+    referrer_id: int,
+) -> tuple[int, float]:
+    """Audit a user's referrals and claw back rewards for banned or unjoined referrals."""
+    active_refs = db.list_active_referrals_by_referrer(referrer_id)
+    if not active_refs:
+        return 0, 0.0
+
+    check_fsub = bool(
+        config.get("force_sub_enabled", True) and config.get("membership_channels")
+    )
+    clawback_count = 0
+    clawback_amount = 0.0
+
+    for ref_doc in active_refs:
+        referred_id = int(ref_doc["referred_id"])
+        referred_user = db.get_user(referred_id)
+        is_bad = bool(referred_user and referred_user.get("is_banned"))
+        if not is_bad and check_fsub:
+            unjoined, admin_errs = await verify_membership_for_user(
+                db, tg, referred_id, config
+            )
+            if not admin_errs and unjoined:
+                is_bad = True
+
+        if not is_bad:
+            continue
+
+        bonus_amt = float(ref_doc.get("bonus_awarded") or config.get("ref_bonus", 5.0))
+        if db.clawback_referral(referrer_id, referred_id, bonus_amt):
+            clawback_count += 1
+            clawback_amount += bonus_amt
+
+    if clawback_count > 0:
+        coin_name = escape_html(config.get("coin_name") or "PTS")
+        from app.db import utc_now
+
+        ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+        db.add_user_history(
+            referrer_id,
+            f"➖ Referral Clawback ({clawback_count}): <u>{format_num(clawback_amount)} {coin_name}</u> {ts}",
+        )
+        await tg.send_message(
+            referrer_id,
+            render_dynamic_text(
+                config,
+                "txt_clawback_notice",
+                clawback_count=clawback_count,
+                amount=format_num(clawback_amount),
+            ),
+            parse_mode="HTML",
+        )
+
+    return clawback_count, round(clawback_amount, 4)

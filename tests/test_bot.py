@@ -795,8 +795,21 @@ class ReferBotTests(unittest.TestCase):
         ip_prompt_2 = self.tg.sent_messages[-1]
         verify_url_2 = ip_prompt_2["reply_markup"]["inline_keyboard"][0][0]["url"]
         verify_token_2 = parse_qs(urlparse(verify_url_2).query)["token"][0]
-        ok_ip = self.client.get(
+        # VPN header blocked with 403
+        vpn_res = self.client.get(
             f"/verify-ip?token={verify_token_2}",
+            headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN", "x-vpn-detected": "1"},
+        )
+        self.assertEqual(vpn_res.status_code, 403)
+        # Clean GET renders browser fingerprint page, then POST completes IP + device check
+        page_2 = self.client.get(
+            f"/verify-ip?token={verify_token_2}",
+            headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(page_2.status_code, 200)
+        ok_ip = self.client.post(
+            "/verify-ip",
+            json={"token": verify_token_2, "device_hash": "dev_unique_1002"},
             headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN"},
         )
         self.assertEqual(ok_ip.status_code, 200)
@@ -1068,12 +1081,18 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
         self.assertIn("Step 3/3", self.tg.sent_messages[-1]["text"])
 
-        # Completing Web IP unlocks the bot
+        # Completing Web IP + device fingerprint unlocks the bot
         ip_msg_3 = self.tg.sent_messages[-1]
         v_url_3 = ip_msg_3["reply_markup"]["inline_keyboard"][0][0]["url"]
         v_tok_3 = parse_qs(urlparse(v_url_3).query)["token"][0]
-        res_3 = self.client.get(
+        page_3 = self.client.get(
             f"/verify-ip?token={v_tok_3}",
+            headers={"x-forwarded-for": "10.0.0.99", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(page_3.status_code, 200)
+        res_3 = self.client.post(
+            "/verify-ip",
+            json={"token": v_tok_3, "device_hash": "dev_allthree_3002"},
             headers={"x-forwarded-for": "10.0.0.99", "x-vercel-ip-country": "IN"},
         )
         self.assertEqual(res_3.status_code, 200)
@@ -1173,6 +1192,181 @@ class ReferBotTests(unittest.TestCase):
                 for m in self.tg.sent_messages
             )
         )
+
+    def test_fraud_engagement_wallet_locks_and_csv_exports(self) -> None:
+        self._authenticate_dashboard()
+        # Configure streak, tasks, blocked VoIP prefix, clawback, and strict wallet/rate rules
+        res = self.client.put(
+            "/api/admin/settings",
+            json={
+                "force_sub_enabled": True,
+                "membership_channels": [{"chat_id": "@audit_ch", "title": "Audit Ch", "kind": "public_channel"}],
+                "referral_clawback_enabled": True,
+                "streak_bonus_enabled": True,
+                "streak_bonus_step": 2.0,
+                "streak_max_days": 5,
+                "verify_phone_enabled": False,
+                "verify_phone_blocked_prefixes": "+1800",
+                "verify_ip_enabled": False,
+                "wallet_block_duplicates": True,
+                "wallet_lock_on_pending_withdraw": True,
+                "allow_multiple_pending_withdrawals": False,
+                "rate_limit_max_per_minute": 30,
+                "tasks": [
+                    {
+                        "id": "t_join",
+                        "title": "Sponsor Channel",
+                        "url": "https://t.me/sponsor_ch",
+                        "check_chat_id": "@sponsor_ch",
+                        "reward": 15.0,
+                        "active": True,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+
+        # 1) Promo code CRUD & /redeem
+        p_res = self.client.post(
+            "/api/admin/promo-codes",
+            json={"code": "LAUNCH25", "reward": 25.0, "max_uses": 2, "expires_hours": 0},
+        )
+        self.assertEqual(p_res.status_code, 200)
+
+        self.tg.chat_members[("@audit_ch", 5000)] = "member"
+        self.post_update(msg_update(5000, "/start", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "/redeem LAUNCH25", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["balance"], 30.0)
+        # Duplicate redeem by same user rejected
+        self.post_update(msg_update(5000, "/redeem LAUNCH25", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["balance"], 30.0)
+
+        # 2) Task / Offer Wall (/tasks -> /claimTask checks channel membership & prevents double claim)
+        self.tg.chat_members[("@sponsor_ch", 5000)] = "left"
+        self.post_update(cb_update(5000, "/claimTask t_join", first_name="Leader", username="leader5000"))
+        self.assertTrue(self.tg.callbacks[-1]["show_alert"])
+        self.tg.chat_members[("@sponsor_ch", 5000)] = "member"
+        self.post_update(cb_update(5000, "/claimTask t_join", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["balance"], 45.0)
+        # Second claim denied
+        self.post_update(cb_update(5000, "/claimTask t_join", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["balance"], 45.0)
+
+        # 3) Progressive Streak Bonus (simulate yesterday claim -> Day 2 gets +2 extra = 12 PTS)
+        self.post_update(msg_update(5000, "/bonus", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["bonus_streak"], 1)
+        self.assertEqual(self.db.get_user(5000)["balance"], 55.0)
+        yesterday = datetime.now(timezone.utc) - timedelta(hours=25)
+        self.db.users.update_one({"telegram_id": 5000}, {"$set": {"bonus_last_time": yesterday}})
+        self.post_update(msg_update(5000, "/bonus", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["bonus_streak"], 2)
+        self.assertEqual(self.db.get_user(5000)["balance"], 67.0)
+        self.assertIn("Streak: Day 2", self.tg.sent_messages[-1]["text"])
+
+        # 4) Referral + Leaderboard + Referral Clawback on Withdrawal Approval
+        self.tg.chat_members[("@audit_ch", 5001)] = "member"
+        self.post_update(msg_update(5001, "/start 5000", first_name="RefSub", username="refsub"))
+        self.assertEqual(self.db.get_user(5000)["referral_count"], 1)
+        self.assertEqual(self.db.get_user(5000)["balance"], 72.0)
+
+        self.post_update(msg_update(5000, "/top", first_name="Leader", username="leader5000"))
+        self.assertIn("Top Referrers Leaderboard", self.tg.sent_messages[-1]["text"])
+        self.assertIn("Leader", self.tg.sent_messages[-1]["text"])
+
+        # 5) Duplicate Wallet block + Single Pending Withdrawal + Wallet Lock
+        self.post_update(msg_update(5000, "/setwallet", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "shared@upi", first_name="Leader", username="leader5000"))
+        self.assertEqual(self.db.get_user(5000)["wallet"], "shared@upi")
+
+        # User 5001 tries same wallet case-insensitively -> blocked!
+        self.post_update(msg_update(5001, "/setwallet", first_name="RefSub", username="refsub"))
+        self.post_update(msg_update(5001, "SHARED@UPI", first_name="RefSub", username="refsub"))
+        self.assertIsNone(self.db.get_user(5001)["wallet"])
+        self.assertIn("already linked", self.tg.sent_messages[-1]["text"])
+
+        # User 5000 starts a 50 PTS withdrawal -> pending locks wallet & blocks 2nd withdrawal
+        self.post_update(msg_update(5000, "/withdraw", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "50", first_name="Leader", username="leader5000"))
+        wid = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
+        self.post_update(cb_update(5000, f"/confirmWithdraw {wid}", first_name="Leader", username="leader5000"))
+
+        self.post_update(msg_update(5000, "/setwallet", first_name="Leader", username="leader5000"))
+        self.assertIn("cannot change", self.tg.sent_messages[-1]["text"])
+        self.post_update(msg_update(5000, "/withdraw", first_name="Leader", username="leader5000"))
+        self.assertIn("already have a pending", self.tg.sent_messages[-1]["text"])
+
+        # Referred user 5001 leaves Force-Sub -> approving withdrawal claws back 5 PTS from 5000
+        self.tg.chat_members[("@audit_ch", 5001)] = "left"
+        bal_before = self.db.get_user(5000)["balance"]  # 22.0 available (50 locked)
+        app_res = self.client.post(f"/api/admin/withdrawals/{wid}/approve")
+        self.assertEqual(app_res.status_code, 200)
+        self.assertEqual(app_res.json()["clawback"]["count"], 1)
+        self.assertEqual(self.db.get_user(5000)["balance"], bal_before - 5.0)
+        self.assertEqual(self.db.get_user(5000)["referral_count"], 0)
+
+        # 6) Browser Fingerprint duplicate auto-ban & Disposable phone prefix check
+        self.client.put(
+            "/api/admin/settings",
+            json={"verify_ip_enabled": True, "verify_phone_enabled": False},
+        )
+        self.tg.chat_members[("@audit_ch", 5002)] = "member"
+        self.post_update(msg_update(5002, "/start", first_name="DevTwo", username="devtwo"))
+        tok_5002 = parse_qs(urlparse(self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["url"]).query)["token"][0]
+        self.assertEqual(
+            self.client.post(
+                "/verify-ip",
+                json={"token": tok_5002, "device_hash": "shared_fp_hash"},
+                headers={"x-forwarded-for": "10.0.50.1", "x-vercel-ip-country": "IN"},
+            ).status_code,
+            200,
+        )
+        self.tg.chat_members[("@audit_ch", 5003)] = "member"
+        self.post_update(msg_update(5003, "/start", first_name="DevThree", username="devthree"))
+        tok_5003 = parse_qs(urlparse(self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["url"]).query)["token"][0]
+        # Different IP, SAME browser fingerprint -> banned!
+        dev_dup = self.client.post(
+            "/verify-ip",
+            json={"token": tok_5003, "device_hash": "shared_fp_hash"},
+            headers={"x-forwarded-for": "10.0.50.2", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(dev_dup.status_code, 403)
+        self.assertTrue(self.db.get_user(5003)["is_banned"])
+
+        # Disposable VoIP prefix blocked
+        self.client.put(
+            "/api/admin/settings",
+            json={"verify_ip_enabled": False, "verify_phone_enabled": True},
+        )
+        self.tg.chat_members[("@audit_ch", 5004)] = "member"
+        self.post_update(msg_update(5004, "/start", first_name="VoipUser", username="voipuser"))
+        self.post_update(
+            msg_update(
+                5004,
+                "",
+                first_name="VoipUser",
+                username="voipuser",
+                contact={"user_id": 5004, "phone_number": "+18005550199"},
+            )
+        )
+        self.assertFalse(self.db.get_user(5004)["phone_verified"])
+        self.assertIn("not eligible", self.tg.sent_messages[-1]["text"])
+
+        # 7) CSV Exports
+        csv_u = self.client.get("/api/admin/export/users.csv")
+        self.assertEqual(csv_u.status_code, 200)
+        self.assertIn("telegram_id,first_name", csv_u.text)
+        self.assertIn("5000", csv_u.text)
+        csv_w = self.client.get("/api/admin/export/withdrawals.csv")
+        self.assertEqual(csv_w.status_code, 200)
+        self.assertIn("wid,user_id", csv_w.text)
+        self.assertIn(wid, csv_w.text)
+
+        # 8) Rate limiting throttle check
+        self.client.put("/api/admin/settings", json={"rate_limit_max_per_minute": 2})
+        self.post_update(msg_update(5000, "/top", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "/top", first_name="Leader", username="leader5000"))
+        self.post_update(msg_update(5000, "/top", first_name="Leader", username="leader5000"))
+        self.assertIn("Slow down", self.tg.sent_messages[-1]["text"])
 
 
 if __name__ == "__main__":

@@ -23,8 +23,9 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Full Branding Control**: Edit `bot_name`, `bot_username`, `powered_by_text`, and `powered_by_url` live.
 - **Dynamic Monetary Currency & Rate**: Configure `coin_name` (e.g., `PTS`, `USD`, `INR`), `currency_symbol` (e.g., `₹`, `$`), `coin_to_inr_rate` (1 point → fiat conversion), and `wallet_type` (e.g., `UPI ID`, `USDT TRC20`, `PayPal Email`).
 - **Dynamic Welcome Bonus**: Toggle `welcome_bonus_enabled` and set `welcome_bonus` (awarded once on `/start` before Force-Sub and verification checks).
-- **Periodic Bonus**: Toggle `daily_bonus_enabled`, set `bonus` points, and configure `bonus_cooldown_hours` interval.
-- **Referral & Withdrawal Controls**: Configure `ref_bonus` (per-referral reward), `withdrawals_enabled`, `min_withdraw`, and `max_withdraw`.
+- **Periodic & Streak Bonus**: Toggle `daily_bonus_enabled`, set `bonus` points, configure `bonus_cooldown_hours`, and award progressive consecutive daily streak bonuses (`streak_bonus_enabled`, `streak_bonus_step`, `streak_max_days`).
+- **Engagement Modules**: Toggle Referral Leaderboard (`/top`), Promo / Gift Codes (`/redeem`), and Task / Offer Wall (`/tasks`).
+- **Referral & Withdrawal Controls**: Configure `ref_bonus`, `withdrawals_enabled`, `min_withdraw`, `max_withdraw`, duplicate wallet blocking (`wallet_block_duplicates`), wallet lock during pending payout (`wallet_lock_on_pending_withdraw`), and single-pending-withdrawal enforcement (`allow_multiple_pending_withdrawals`).
 
 ### C. Force-Sub Channels & Groups (Public & Private)
 - **Multi-Chat Support**: Add unlimited required **public channels**, **public groups**, **private channels**, or **private groups** (`membership_channels`).
@@ -33,6 +34,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Granular Referral Force-Sub Toggles**:
   - `referral_require_referred_fsub`: Require the referred user to join Force-Sub before referral points credit.
   - `referral_require_referrer_fsub`: Require the **referrer** to also remain joined in all Force-Sub chats at reward time, or withhold points and alert them (`txt_referral_missed_fsub`).
+  - `referral_clawback_enabled`: Automatically audit and claw back rewards for banned or unjoined referrals on withdrawal approval (or manually via **Audit Refs**).
 
 ### D. Account Profile Gate & 3-Method Anti-Fake User Verification
 - **Account Profile Gate (No Entry If Missing)**:
@@ -41,8 +43,9 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - **Nickname Check (`verify_nickname_enabled`, `verify_nickname_min_length`)**: Ensures a non-empty alphanumeric display name meeting minimum length.
 - **Toggle Methods One-at-a-Time or All-at-Once**: Enable any single method, any combination, or all 3 methods at once from the Web Admin Panel presets or Telegram `/admin` -> **🛡️ Verification & Profile Gate**:
   - **1. Captcha Code (`verify_captcha_enabled`)**: Dynamic alphanumeric code with inline refresh before accessing the bot or crediting referrals.
-  - **2. Phone Number Verification (`verify_phone_enabled`)**: Authentic Telegram contact share (matching `user_id`), optional duplicate-phone blocking (`verify_phone_block_duplicates`), and dial-prefix filtering (`verify_phone_allowed_prefixes`).
-  - **3. Web IP Verification (`verify_ip_enabled`)**: Signed `/verify-ip?token=...` check with optional duplicate-IP blocking (`verify_ip_block_duplicates`) and allowed country ISO codes (`verify_ip_allowed_countries`).
+  - **2. Phone Number Verification (`verify_phone_enabled`)**: Authentic Telegram contact share (matching `user_id`), optional duplicate-phone blocking (`verify_phone_block_duplicates`), allowed dial prefixes (`verify_phone_allowed_prefixes`), and disposable/VoIP blocked prefixes (`verify_phone_blocked_prefixes`).
+  - **3. Web IP & Browser Fingerprint Verification (`verify_ip_enabled`)**: Signed `/verify-ip?token=...` check with VPN/proxy blocking (`verify_ip_block_vpn`), browser device fingerprint verification (`verify_device_fingerprint_enabled`), immediate auto-ban on duplicate IPs/devices (`verify_ip_block_duplicates`), and allowed country ISO codes (`verify_ip_allowed_countries`).
+- **Flood & Spam Rate Limiting**: Configure `rate_limit_max_per_minute` and `rate_limit_cooldown_seconds` per user.
 - **Enforced for Old & New Users**: Existing and new accounts alike are gated if they lack profile requirements, haven't joined Force-Sub, or haven't completed verification.
 - **Per-User Verification Reset**: Reset any user's profile, captcha, phone, and IP verification flags via the Web Admin Panel (`POST /api/admin/users/{user_id}/reset-verify`).
 
@@ -52,9 +55,10 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 - **Dynamic FAQ Builder**: Add, edit, or remove `/FAQs` entries with dynamic placeholders.
 
 ### F. Withdrawals, Users & Moderation
-- **Withdrawal Queue & One-Click Settlement**: Filter `pending`, `approved`, `declined`, or `all` requests; **Approve** deducts locked balance and announces to `public_log_channel` (with privacy-masked wallet/name), while **Decline** atomically refunds `locked_balance` back to available points and notifies the user.
+- **Withdrawal Queue & CSV Exports**: Filter `pending`, `approved`, `declined`, or `all` requests; **Approve** runs optional referral clawback, deducts locked balance, and announces to `public_log_channel`, while **Decline** atomically refunds `locked_balance`. Download CSV reports anytime (`GET /api/admin/export/users.csv`, `GET /api/admin/export/withdrawals.csv`).
+- **Promo Code & Offer Wall Manager**: Create, toggle, or delete `/redeem` promo codes (with max uses & expiry hours) and manage `/tasks` (with optional channel/group auto-verification).
 - **User Directory & Actions**: Search users by Telegram ID, name, `@username`, or wallet; filter by `All`, `Admins`, `Banned`, or `Has Wallet`.
-- **Per-User Controls**: Adjust points (`+/-`), ban/unban, promote/demote admins, reset verification flags, or send direct messages to any user from `/admin`.
+- **Per-User Controls**: Adjust points (`+/-`), ban/unban, promote/demote admins, reset verification flags, audit referrals (`Audit Refs`), or send direct messages to any user from `/admin`.
 - **Telegram In-Chat Admin Commands**:
   - `/admin` — Inline Admin Menu (including **🛡️ Verification & Profile Gate** quick toggles)
   - `/panel` — Generate 15-minute Web Admin magic login link
@@ -82,7 +86,10 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 
 ### B. Menu, Navigation & Earning
 - **Clean Inline-First Home Menu**: Dynamic inline dashboard (`/start`, `/homeMenu`) plus support for custom Telegram `/` commands and button labels.
-- **Periodic Claimable Bonus (`/bonus`)**: Claim configurable bonus points every `bonus_cooldown_hours`, with an exact countdown (`Xh Ym Zs`) when on cooldown.
+- **Periodic Claimable Bonus & Daily Streaks (`/bonus`)**: Claim configurable bonus points every `bonus_cooldown_hours` with progressive consecutive-day streak bonuses and an exact countdown (`Xh Ym Zs`) when on cooldown.
+- **Top Referrers Leaderboard (`/top`)**: View top 10 referrers and referral earnings live.
+- **Promo / Gift Codes (`/redeem`)**: Redeem admin-issued bonus codes once per account.
+- **Task / Offer Wall (`/tasks`)**: Complete listed tasks/sponsor channels and claim one-time point rewards.
 - **Invite & Earn (`/referral`)**: View personal referral link (`https://t.me/<bot>?start=<user_id>`), total invited count, total referral earnings, **🔗 Share Link** button, and **📋 My Referrals** list (`/checkReferralList`).
 
 ### C. Balance, History & Monetary Withdrawals
@@ -118,7 +125,8 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 │   │   └── dashboard.html  # Single-file responsive Web Admin Dashboard UI
 │   └── handlers/
 │       ├── admin.py        # Telegram /admin, /panel, payout & rate commands
-│       ├── common.py       # BotContext, dynamic templates, public/private Force-Sub
+│       ├── common.py       # BotContext, dynamic templates, Force-Sub, log routing & clawback
+│       ├── engage.py       # /top leaderboard, /redeem promo codes & /tasks offer wall
 │       ├── router.py       # Update router, global verification gate & state machine
 │       ├── support.py      # /support, /FAQs, /reply & /statistics
 │       ├── user.py         # /start, welcome bonus, /homeMenu, /joined, /bonus, /referral

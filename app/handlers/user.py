@@ -125,6 +125,15 @@ async def handle_home_menu(
             {"text": btn("btn_statistics"), "callback_data": "/statistics"},
         ],
     ]
+    engage_row: list[dict[str, str]] = []
+    if config.get("tasks_enabled", True):
+        engage_row.append({"text": btn("btn_tasks"), "callback_data": "/tasks"})
+    if config.get("promo_codes_enabled", True):
+        engage_row.append({"text": btn("btn_redeem"), "callback_data": "/redeem"})
+    if engage_row:
+        inline_kb.append(engage_row)
+    if config.get("leaderboard_enabled", True):
+        inline_kb.append([{"text": btn("btn_leaderboard"), "callback_data": "/top"}])
     if ctx.db.is_user_admin(ctx.user_id):
         inline_kb.append([{"text": btn("btn_admin_panel"), "callback_data": "/admin"}])
 
@@ -409,9 +418,19 @@ async def handle_bonus(ctx: BotContext) -> None:
     if bonus_amount <= 0:
         bonus_amount = 10.0
     cooldown_hours = float(config.get("bonus_cooldown_hours", 24.0))
+    streak_enabled = bool(config.get("streak_bonus_enabled", True))
+    streak_step = float(config.get("streak_bonus_step", 2.0))
+    streak_max = int(config.get("streak_max_days", 7) or 7)
 
-    claimed, new_balance, remaining_secs = ctx.db.claim_daily_bonus(
-        ctx.user_id, bonus_amount, cooldown_hours=cooldown_hours
+    claimed, new_balance, remaining_secs, streak, total_awarded = (
+        ctx.db.claim_daily_bonus_with_streak(
+            ctx.user_id,
+            bonus_amount,
+            cooldown_hours=cooldown_hours,
+            streak_enabled=streak_enabled,
+            streak_step=streak_step,
+            streak_max_days=streak_max,
+        )
     )
     if not claimed:
         h, rem = divmod(remaining_secs, 3600)
@@ -434,17 +453,23 @@ async def handle_bonus(ctx: BotContext) -> None:
     ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
     ctx.db.add_user_history(
         ctx.user_id,
-        f"➕ Bonus: <u>{format_num(bonus_amount)} {coin_name}</u> {ts}",
+        f"➕ Bonus (Day {streak}): <u>{format_num(total_awarded)} {coin_name}</u> {ts}",
     )
+
+    msg_txt = render_dynamic_text(
+        config,
+        "txt_bonus_claimed",
+        ctx=ctx,
+        bonus=format_num(total_awarded),
+        balance=format_num(new_balance),
+    )
+    if streak_enabled and streak > 1:
+        extra = total_awarded - bonus_amount
+        msg_txt += f"\n\n🔥 <b>Streak: Day {streak}</b> (+{format_num(extra)} {coin_name} streak reward)"
 
     await ctx.tg.send_message(
         ctx.chat_id,
-        render_dynamic_text(
-            config,
-            "txt_bonus_claimed",
-            ctx=ctx,
-            balance=format_num(new_balance),
-        ),
+        msg_txt,
         parse_mode="HTML",
         reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
     )

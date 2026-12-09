@@ -260,6 +260,7 @@
       <button class="nav-btn" data-tab="texts">📝 Command Texts & FAQs</button>
       <button class="nav-btn" data-tab="withdrawals">💳 Withdrawals</button>
       <button class="nav-btn" data-tab="users">👥 Users & Points</button>
+      <button class="nav-btn" data-tab="engage">🎟 Promo & Tasks</button>
       <button class="nav-btn" data-tab="videos">🎬 Video Rewards</button>
       <button class="nav-btn" data-tab="security">🔐 Security & Auth</button>
       <div class="sidebar-foot">
@@ -304,19 +305,30 @@
           </div>
 
           <div class="card">
-            <h3>Rewards, Cooldowns & Withdrawal Limits</h3>
+            <h3>Rewards, Streaks, Wallet Guards & Limits</h3>
             <div class="form-grid">
               <div class="field"><label>Welcome Bonus (Points)</label><input type="number" step="0.1" name="welcome_bonus" /></div>
               <div class="field"><label>Bonus Amount (Points)</label><input type="number" step="0.1" name="bonus" /></div>
               <div class="field"><label>Bonus Interval (Hours)</label><input type="number" step="0.5" name="bonus_cooldown_hours" /></div>
+              <div class="field"><label>Streak Extra / Day (Points)</label><input type="number" step="0.5" name="streak_bonus_step" /></div>
+              <div class="field"><label>Streak Max Days</label><input type="number" min="1" name="streak_max_days" /></div>
               <div class="field"><label>Per Referral Reward (Points)</label><input type="number" step="0.1" name="ref_bonus" /></div>
               <div class="field"><label>Minimum Withdrawal (Points)</label><input type="number" step="0.1" name="min_withdraw" /></div>
               <div class="field"><label>Maximum Withdrawal (Points)</label><input type="number" step="0.1" name="max_withdraw" /></div>
+              <div class="field"><label>Rate Limit Max Req/Min (0=off)</label><input type="number" min="0" name="rate_limit_max_per_minute" /></div>
+              <div class="field"><label>Action Cooldown Seconds (0=off)</label><input type="number" step="0.5" min="0" name="rate_limit_cooldown_seconds" /></div>
             </div>
             <div class="form-grid">
               <label class="check-row"><input type="checkbox" name="welcome_bonus_enabled" /> Enable Welcome Bonus (on /start before joining)</label>
               <label class="check-row"><input type="checkbox" name="daily_bonus_enabled" /> Enable Bonus (/bonus)</label>
+              <label class="check-row"><input type="checkbox" name="streak_bonus_enabled" /> Enable Daily Streak Bonus</label>
+              <label class="check-row"><input type="checkbox" name="leaderboard_enabled" /> Enable Leaderboard (/top)</label>
+              <label class="check-row"><input type="checkbox" name="promo_codes_enabled" /> Enable Promo Codes (/redeem)</label>
+              <label class="check-row"><input type="checkbox" name="tasks_enabled" /> Enable Tasks Wall (/tasks)</label>
               <label class="check-row"><input type="checkbox" name="withdrawals_enabled" /> Enable Withdrawals (/withdraw)</label>
+              <label class="check-row"><input type="checkbox" name="wallet_block_duplicates" /> Block Duplicate Wallet Addresses</label>
+              <label class="check-row"><input type="checkbox" name="wallet_lock_on_pending_withdraw" /> Lock Wallet During Pending Withdraw</label>
+              <label class="check-row"><input type="checkbox" name="allow_multiple_pending_withdrawals" /> Allow Multiple Pending Withdrawals</label>
             </div>
           </div>
 
@@ -332,6 +344,7 @@
               <label class="check-row"><input type="checkbox" name="force_sub_enabled" /> Enable Force-Sub Verification</label>
               <label class="check-row"><input type="checkbox" name="referral_require_referred_fsub" /> Referred User Must Join Force-Sub for Credit</label>
               <label class="check-row"><input type="checkbox" name="referral_require_referrer_fsub" /> Referrer Must Also Join Force-Sub for Credit</label>
+              <label class="check-row"><input type="checkbox" name="referral_clawback_enabled" /> Auto-Clawback Left/Fake Referrals on Withdrawal</label>
             </div>
             <div id="forceSubContainer" style="margin-bottom:16px"></div>
             <div class="form-grid">
@@ -375,10 +388,13 @@
               <label class="check-row"><input type="checkbox" name="verify_phone_enabled" /> 2. Require Share Phone Number</label>
               <label class="check-row"><input type="checkbox" name="verify_phone_block_duplicates" /> Block Duplicate Phone Numbers</label>
               <label class="check-row"><input type="checkbox" name="verify_ip_enabled" /> 3. Enable Web IP Check (/verify-ip)</label>
-              <label class="check-row"><input type="checkbox" name="verify_ip_block_duplicates" /> Auto-Ban & Block Duplicate IP Addresses</label>
+              <label class="check-row"><input type="checkbox" name="verify_ip_block_duplicates" /> Auto-Ban & Block Duplicate IPs / Devices</label>
+              <label class="check-row"><input type="checkbox" name="verify_ip_block_vpn" /> Block VPN / Proxy / Hosting IPs</label>
+              <label class="check-row"><input type="checkbox" name="verify_device_fingerprint_enabled" /> Enable Browser Fingerprint Check</label>
             </div>
             <div class="form-grid">
               <div class="field"><label>Allowed Phone Dial Prefixes (comma-separated, e.g. +91, +1; empty = all)</label><input type="text" name="verify_phone_allowed_prefixes" placeholder="+91" /></div>
+              <div class="field"><label>Blocked VoIP/Disposable Phone Prefixes (e.g. +1800, +4470)</label><input type="text" name="verify_phone_blocked_prefixes" placeholder="+1800, +4470" /></div>
               <div class="field"><label>Allowed Countries ISO Codes (comma-separated, e.g. IN, US; empty = all)</label><input type="text" name="verify_ip_allowed_countries" placeholder="IN, US" /></div>
             </div>
           </div>
@@ -455,6 +471,7 @@
               <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('approved')">Approved</button>
               <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('declined')">Declined</button>
               <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('all')">All</button>
+              <a class="btn btn-sm" href="/api/admin/export/withdrawals.csv" target="_blank" style="text-decoration:none">⬇️ Export CSV</a>
             </div>
           </div>
           <div class="table-wrap">
@@ -480,6 +497,7 @@
               <option value="with_wallet">Has Wallet</option>
             </select>
             <button class="btn btn-sm" onclick="loadUsers()">Search</button>
+            <a class="btn btn-sm btn-ghost" href="/api/admin/export/users.csv" target="_blank" style="text-decoration:none">⬇️ Export Users CSV</a>
           </div>
           <div class="table-wrap">
             <table>
@@ -488,6 +506,38 @@
               </thead>
               <tbody id="usersBody"></tbody>
             </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROMO & TASKS TAB -->
+      <section id="tab-engage" class="tab-panel hidden">
+        <div class="card">
+          <h3>🎟 Promo / Gift Codes (/redeem)</h3>
+          <div class="form-grid">
+            <div class="field"><label>Code</label><input type="text" id="promoCodeInput" placeholder="WELCOME50" /></div>
+            <div class="field"><label>Reward (Points)</label><input type="number" step="0.1" id="promoRewardInput" value="10" /></div>
+            <div class="field"><label>Max Uses</label><input type="number" min="1" id="promoMaxUsesInput" value="100" /></div>
+            <div class="field"><label>Expires In Hours (0=never)</label><input type="number" min="0" step="1" id="promoExpiresInput" value="0" /></div>
+          </div>
+          <button class="btn btn-sm" type="button" onclick="createPromoCode()">➕ Create Promo Code</button>
+          <div class="table-wrap" style="margin-top:14px">
+            <table>
+              <thead><tr><th>Code</th><th>Reward</th><th>Used / Max</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="promoCodesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="topbar" style="margin-bottom:10px">
+            <h3 style="margin:0">📋 Task / Offer Wall (/tasks)</h3>
+            <button class="btn btn-sm" type="button" onclick="addTaskItem()">➕ Add Task</button>
+          </div>
+          <p class="hint">Optionally set a Channel/Group ID (e.g. <code>@sponsor</code> or <code>-100...</code> where bot is admin) to verify completion automatically.</p>
+          <div id="tasksContainer"></div>
+          <div style="margin-top:14px">
+            <button class="btn" type="button" onclick="saveTasks()">💾 Save Tasks</button>
           </div>
         </div>
       </section>
@@ -553,6 +603,9 @@
       btn_withdraw: "Menu Button: Withdraw",
       btn_support: "Menu Button: Support",
       btn_statistics: "Menu Button: Statistics",
+      btn_leaderboard: "Menu Button: Leaderboard",
+      btn_tasks: "Menu Button: Tasks",
+      btn_redeem: "Menu Button: Redeem",
       btn_admin_panel: "Menu Button: Admin Panel",
       txt_start_join_channels: "/start Mandatory Join Channels Prompt",
       txt_menu_welcome: "/homeMenu Welcome Text",
@@ -603,6 +656,19 @@
       txt_verify_ip_duplicate_blocked: "Verification: Duplicate IP Auto-Block Notice",
       txt_verify_passed: "Verification: Completed Message",
       txt_verify_profile_blocked: "Account Profile Gate (No Avatar / @Username / Nickname)",
+      txt_leaderboard: "/top Leaderboard Message",
+      txt_leaderboard_empty: "/top Empty Leaderboard Message",
+      txt_redeem_prompt: "/redeem Prompt Text",
+      txt_redeem_success: "/redeem Success Text",
+      txt_redeem_invalid: "/redeem Invalid or Used Error",
+      txt_tasks_list: "/tasks Header Text",
+      txt_tasks_empty: "/tasks Empty Text",
+      txt_task_claimed: "/tasks Reward Claimed Text",
+      txt_wallet_duplicate: "Duplicate Wallet Error",
+      txt_wallet_locked: "Wallet Locked During Pending Withdraw Error",
+      txt_withdraw_pending_exists: "Already Pending Withdrawal Error",
+      txt_rate_limited: "Rate Limit Throttle Message",
+      txt_clawback_notice: "Referral Clawback Deduction Notice",
     };
 
     function showToast(msg) {
@@ -643,6 +709,7 @@
         document.getElementById("pageTitle").textContent = btn.textContent.replace(/^[^\s]+\s/, "");
         if (tab === "withdrawals") loadWithdrawals(currentWithdrawalFilter);
         if (tab === "users") loadUsers();
+        if (tab === "engage") loadPromoCodes();
       });
     });
 
@@ -715,6 +782,7 @@
         populateSettingsForm(currentConfig);
         renderBotCommands(currentConfig);
         renderTextsAndFaqs(currentConfig);
+        renderTasksConfig(currentConfig);
         renderVideoConfig(currentConfig);
       } catch (err) {
         showToast("Failed to load overview: " + err.message);
@@ -1161,6 +1229,7 @@
                   <button class="btn btn-sm btn-ghost" onclick="showUserHistory(${u.telegram_id})">History</button>
                   <button class="btn btn-sm btn-ghost" onclick="promptDM(${u.telegram_id})">DM</button>
                   <button class="btn btn-sm btn-ghost" onclick="resetUserVerify(${u.telegram_id})">Reset Verify</button>
+                  <button class="btn btn-sm btn-ghost" onclick="auditUserReferrals(${u.telegram_id})">Audit Refs</button>
                   <button class="btn btn-sm ${u.is_banned ? 'btn-success' : 'btn-danger'}" onclick="toggleBan(${u.telegram_id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>
                   <button class="btn btn-sm btn-warning" onclick="toggleAdmin(${u.telegram_id}, ${!u.is_admin})">${u.is_admin ? "Demote" : "Admin"}</button>
                 </div>
@@ -1226,6 +1295,116 @@
       } catch (err) {
         showToast("Error: " + err.message);
       }
+    }
+
+    async function auditUserReferrals(uid) {
+      try {
+        const res = await api(`/api/admin/users/${uid}/audit-referrals`, { method: "POST" });
+        showToast(`Audit complete: clawed back ${res.clawback_count} ref(s) (-${res.clawback_amount})`);
+        await loadUsers();
+        await loadAll();
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
+    let tasksState = [];
+    function renderTasksConfig(cfg) {
+      tasksState = (cfg.tasks || []).map(t => ({
+        id: t.id || "",
+        title: t.title || "",
+        description: t.description || "",
+        url: t.url || "",
+        check_chat_id: t.check_chat_id || "",
+        reward: Number(t.reward || 0),
+        active: t.active !== false,
+      }));
+      renderTasksFields();
+    }
+    function renderTasksFields() {
+      const wrap = document.getElementById("tasksContainer");
+      if (!tasksState.length) {
+        wrap.innerHTML = `<p class="hint">No tasks configured. Click "Add Task" to create one.</p>`;
+        return;
+      }
+      wrap.innerHTML = tasksState.map((t, idx) => `
+        <div class="form-grid" style="padding:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;margin-bottom:10px;align-items:end">
+          <div class="field" style="margin:0"><label>Title</label><input type="text" value="${esc(t.title)}" onchange="tasksState[${idx}].title=this.value" /></div>
+          <div class="field" style="margin:0"><label>Description</label><input type="text" value="${esc(t.description)}" onchange="tasksState[${idx}].description=this.value" /></div>
+          <div class="field" style="margin:0"><label>Link URL</label><input type="text" value="${esc(t.url)}" placeholder="https://t.me/..." onchange="tasksState[${idx}].url=this.value" /></div>
+          <div class="field" style="margin:0"><label>Verify Chat ID (optional)</label><input type="text" value="${esc(t.check_chat_id)}" placeholder="@channel or -100..." onchange="tasksState[${idx}].check_chat_id=this.value" /></div>
+          <div class="field" style="margin:0"><label>Reward (Points)</label><input type="number" step="0.1" value="${esc(t.reward)}" onchange="tasksState[${idx}].reward=Number(this.value)" /></div>
+          <div>
+            <label class="check-row" style="margin-bottom:6px"><input type="checkbox" ${t.active ? "checked" : ""} onchange="tasksState[${idx}].active=this.checked" /> Active</label>
+            <button class="btn btn-danger btn-sm" type="button" onclick="tasksState.splice(${idx}, 1); renderTasksFields()">🗑 Remove</button>
+          </div>
+        </div>
+      `).join("");
+    }
+    function addTaskItem() {
+      tasksState.push({ id: "", title: "Join Partner Channel", description: "", url: "", check_chat_id: "", reward: 5, active: true });
+      renderTasksFields();
+    }
+    async function saveTasks() {
+      try {
+        const res = await api("/api/admin/settings", { method: "PUT", body: JSON.stringify({ tasks: tasksState }) });
+        currentConfig = res.config;
+        renderTasksConfig(currentConfig);
+        showToast("Tasks saved!");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
+    async function loadPromoCodes() {
+      try {
+        const data = await api("/api/admin/promo-codes");
+        const tbody = document.getElementById("promoCodesBody");
+        const coin = esc(currentConfig.coin_name || "PTS");
+        if (!data.promo_codes.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="hint">No promo codes yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = data.promo_codes.map(c => `
+          <tr>
+            <td><code>${esc(c.code)}</code></td>
+            <td><b>${esc(c.reward)} ${coin}</b></td>
+            <td>${esc(c.used_count)} / ${esc(c.max_uses)}</td>
+            <td><span class="badge ${c.active ? 'badge-ok' : 'badge-warn'}">${c.active ? 'Active' : 'Paused'}</span></td>
+            <td>
+              <div class="row">
+                <button class="btn btn-sm btn-ghost" onclick="togglePromo('${esc(c.code)}')">Toggle</button>
+                <button class="btn btn-sm btn-danger" onclick="deletePromo('${esc(c.code)}')">Delete</button>
+              </div>
+            </td>
+          </tr>
+        `).join("");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+    async function createPromoCode() {
+      const code = document.getElementById("promoCodeInput").value.trim();
+      const reward = Number(document.getElementById("promoRewardInput").value || 0);
+      const max_uses = Number(document.getElementById("promoMaxUsesInput").value || 100);
+      const expires_hours = Number(document.getElementById("promoExpiresInput").value || 0);
+      if (!code || reward <= 0) return showToast("Enter valid code & reward.");
+      try {
+        await api("/api/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, reward, max_uses, expires_hours }) });
+        document.getElementById("promoCodeInput").value = "";
+        showToast("Promo code created!");
+        await loadPromoCodes();
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+    async function togglePromo(code) {
+      await api(`/api/admin/promo-codes/${encodeURIComponent(code)}/toggle`, { method: "POST" });
+      await loadPromoCodes();
+    }
+    async function deletePromo(code) {
+      await api(`/api/admin/promo-codes/${encodeURIComponent(code)}`, { method: "DELETE" });
+      await loadPromoCodes();
     }
 
     async function toggleBan(uid, is_banned) {

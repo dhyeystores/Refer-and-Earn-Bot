@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import hmac
+import io
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +39,7 @@ from app.handlers.common import (
     normalize_membership_channels,
     render_dynamic_text,
     resolve_log_target,
+    run_referral_clawback_for_user,
 )
 from app.telegram import TelegramClient
 
@@ -58,8 +62,21 @@ EDITABLE_CONFIG_KEYS = {
     "ref_bonus",
     "referral_require_referred_fsub",
     "referral_require_referrer_fsub",
+    "referral_clawback_enabled",
+    "streak_bonus_enabled",
+    "streak_bonus_step",
+    "streak_max_days",
+    "leaderboard_enabled",
+    "promo_codes_enabled",
+    "tasks_enabled",
+    "tasks",
     "min_withdraw",
     "max_withdraw",
+    "wallet_block_duplicates",
+    "wallet_lock_on_pending_withdraw",
+    "allow_multiple_pending_withdrawals",
+    "rate_limit_max_per_minute",
+    "rate_limit_cooldown_seconds",
     "daily_bonus_enabled",
     "withdrawals_enabled",
     "video_rewards_enabled",
@@ -91,8 +108,11 @@ EDITABLE_CONFIG_KEYS = {
     "verify_phone_enabled",
     "verify_phone_block_duplicates",
     "verify_phone_allowed_prefixes",
+    "verify_phone_blocked_prefixes",
     "verify_ip_enabled",
     "verify_ip_block_duplicates",
+    "verify_ip_block_vpn",
+    "verify_device_fingerprint_enabled",
     "verify_ip_allowed_countries",
     "verify_avatar_enabled",
     "verify_username_enabled",
@@ -203,6 +223,13 @@ class DirectMessagePayload(BaseModel):
 
 class BroadcastPayload(BaseModel):
     text: str = Field(min_length=1)
+
+
+class PromoCreatePayload(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    reward: float = Field(gt=0)
+    max_uses: int = Field(default=100, ge=1)
+    expires_hours: float = Field(default=0.0, ge=0.0)
 
 
 @router.get("/admin", response_class=HTMLResponse)
@@ -443,42 +470,85 @@ async def admin_update_settings(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             updates["commands_sync_hash"] = ""
+        elif key == "tasks":
+            if not isinstance(val, list):
+                raise HTTPException(status_code=400, detail="tasks must be a list")
+            cleaned_tasks = []
+            for idx, item in enumerate(val):
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()
+                if not title:
+                    continue
+                tid = str(item.get("id") or f"task_{uuid.uuid4().hex[:8]}").strip()
+                cleaned_tasks.append(
+                    {
+                        "id": tid,
+                        "title": title,
+                        "description": str(item.get("description") or "").strip(),
+                        "url": str(item.get("url") or "").strip(),
+                        "check_chat_id": str(item.get("check_chat_id") or "").strip(),
+                        "reward": max(0.0, float(item.get("reward", 0.0) or 0.0)),
+                        "active": bool(item.get("active", True)),
+                    }
+                )
+            updates["tasks"] = cleaned_tasks
         elif key in {
             "coin_to_inr_rate",
             "welcome_bonus",
             "bonus",
             "bonus_cooldown_hours",
+            "streak_bonus_step",
             "ref_bonus",
             "min_withdraw",
             "max_withdraw",
+            "rate_limit_cooldown_seconds",
         }:
             try:
                 num = float(val)
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"{key} must be numeric") from exc
             updates[key] = max(0.0, num)
-        elif key in {"video_delete_seconds", "verify_nickname_min_length"}:
+        elif key in {
+            "video_delete_seconds",
+            "verify_nickname_min_length",
+            "streak_max_days",
+            "rate_limit_max_per_minute",
+        }:
             try:
                 num_i = int(val)
-                updates[key] = max(1, num_i) if key == "verify_nickname_min_length" else max(0, num_i)
+                if key in {"verify_nickname_min_length", "streak_max_days"}:
+                    updates[key] = max(1, num_i)
+                else:
+                    updates[key] = max(0, num_i)
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"{key} must be integer") from exc
         elif key in {
             "welcome_bonus_enabled",
             "daily_bonus_enabled",
+            "streak_bonus_enabled",
+            "leaderboard_enabled",
+            "promo_codes_enabled",
+            "tasks_enabled",
             "withdrawals_enabled",
+            "wallet_block_duplicates",
+            "wallet_lock_on_pending_withdraw",
+            "allow_multiple_pending_withdrawals",
             "video_rewards_enabled",
             "protect_video_content",
             "do_log_bonus",
             "force_sub_enabled",
             "referral_require_referred_fsub",
             "referral_require_referrer_fsub",
+            "referral_clawback_enabled",
             "auto_sync_commands",
             "verify_captcha_enabled",
             "verify_phone_enabled",
             "verify_phone_block_duplicates",
             "verify_ip_enabled",
             "verify_ip_block_duplicates",
+            "verify_ip_block_vpn",
+            "verify_device_fingerprint_enabled",
             "verify_avatar_enabled",
             "verify_username_enabled",
             "verify_nickname_enabled",
@@ -667,6 +737,12 @@ async def admin_approve_withdrawal(
     amt = float(req.get("amount", 0.0))
     inr_str = format_inr(amt, rate)
     user_id = int(req["user_id"])
+    clawback_info = {"count": 0, "amount": 0.0}
+    if config.get("referral_clawback_enabled", False):
+        cb_cnt, cb_amt = await run_referral_clawback_for_user(
+            db, tg, config, user_id
+        )
+        clawback_info = {"count": cb_cnt, "amount": cb_amt}
     db.release_locked_balance(user_id, amt, refund_to_balance=False)
 
     ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
@@ -712,7 +788,7 @@ async def admin_approve_withdrawal(
                 parse_mode="HTML",
                 message_thread_id=log_thread,
             )
-    return {"ok": True, "withdrawal": _serialize_doc(req)}
+    return {"ok": True, "withdrawal": _serialize_doc(req), "clawback": clawback_info}
 
 
 @router.post("/api/admin/withdrawals/{wid}/decline")
@@ -820,3 +896,168 @@ async def admin_test_bot(
         "✅ Bot test from Web Admin Panel succeeded!",
     )
     return {"ok": bool(res.get("ok")), "telegram_response": res}
+
+
+@router.post("/api/admin/users/{user_id}/audit-referrals")
+async def admin_audit_user_referrals(
+    user_id: int,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Audit a user's referrals and claw back points for banned or unjoined referrals."""
+    config = db.get_bot_config()
+    cb_cnt, cb_amt = await run_referral_clawback_for_user(db, tg, config, user_id)
+    return {"ok": True, "clawback_count": cb_cnt, "clawback_amount": cb_amt}
+
+
+@router.get("/api/admin/promo-codes")
+async def admin_list_promo_codes(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """List all promo / gift codes."""
+    codes = [_serialize_doc(c) for c in db.list_promo_codes()]
+    return {"promo_codes": codes}
+
+
+@router.post("/api/admin/promo-codes")
+async def admin_create_promo_code(
+    payload: PromoCreatePayload,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """Create a new promo / gift code."""
+    try:
+        doc = db.create_promo_code(
+            payload.code,
+            payload.reward,
+            max_uses=payload.max_uses,
+            expires_hours=payload.expires_hours,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Promo code already exists or invalid.") from exc
+    return {"ok": True, "promo_code": _serialize_doc(doc)}
+
+
+@router.post("/api/admin/promo-codes/{code}/toggle")
+async def admin_toggle_promo_code(
+    code: str,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, Any]:
+    """Enable or disable an existing promo code."""
+    doc = db.toggle_promo_code(code)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Promo code not found")
+    return {"ok": True, "promo_code": _serialize_doc(doc)}
+
+
+@router.delete("/api/admin/promo-codes/{code}")
+async def admin_delete_promo_code(
+    code: str,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Delete a promo code and its claim history."""
+    db.delete_promo_code(code)
+    return {"ok": True}
+
+
+@router.get("/api/admin/export/users.csv")
+async def admin_export_users_csv(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> Response:
+    """Export all users as a downloadable CSV report."""
+    users, _ = db.list_users(limit=10000)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "telegram_id",
+            "first_name",
+            "last_name",
+            "username",
+            "wallet",
+            "balance",
+            "locked_balance",
+            "referral_count",
+            "referral_earned",
+            "bonus_streak",
+            "phone_number",
+            "verified_ip",
+            "verified_country",
+            "is_banned",
+            "created_at",
+        ]
+    )
+    for u in users:
+        writer.writerow(
+            [
+                u.get("telegram_id", ""),
+                u.get("first_name", ""),
+                u.get("last_name", ""),
+                u.get("username", ""),
+                u.get("wallet", ""),
+                u.get("balance", 0.0),
+                u.get("locked_balance", 0.0),
+                u.get("referral_count", 0),
+                u.get("referral_earned", 0.0),
+                u.get("bonus_streak", 0),
+                u.get("phone_number", ""),
+                u.get("verified_ip", ""),
+                u.get("verified_country", ""),
+                bool(u.get("is_banned", False)),
+                u.get("created_at", ""),
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="users_export.csv"'},
+    )
+
+
+@router.get("/api/admin/export/withdrawals.csv")
+async def admin_export_withdrawals_csv(
+    status: str = Query(default="all"),
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> Response:
+    """Export withdrawal requests as a downloadable CSV report."""
+    rows = db.list_withdrawals(status=status, limit=10000)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "wid",
+            "user_id",
+            "name",
+            "username",
+            "wallet",
+            "amount",
+            "status",
+            "created_at",
+            "processed_at",
+        ]
+    )
+    for w in rows:
+        writer.writerow(
+            [
+                w.get("wid", ""),
+                w.get("user_id", ""),
+                w.get("name", ""),
+                w.get("username", ""),
+                w.get("wallet", ""),
+                w.get("amount", 0.0),
+                w.get("status", ""),
+                w.get("created_at", ""),
+                w.get("processed_at", ""),
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="withdrawals_export.csv"'},
+    )

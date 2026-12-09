@@ -47,8 +47,11 @@ DEFAULT_WELCOME_MESSAGE = (
 DEFAULT_BOT_COMMANDS: list[dict[str, str]] = [
     {"command": "start", "description": "Open main menu"},
     {"command": "profile", "description": "View balance, points & wallet"},
-    {"command": "bonus", "description": "Claim periodic bonus"},
+    {"command": "bonus", "description": "Claim periodic bonus & streak"},
     {"command": "referral", "description": "Get invite link & earnings"},
+    {"command": "top", "description": "View top referrers leaderboard"},
+    {"command": "tasks", "description": "Complete tasks for bonus points"},
+    {"command": "redeem", "description": "Redeem a promo gift code"},
     {"command": "withdraw", "description": "Withdraw points"},
     {"command": "setwallet", "description": "Set payout wallet"},
     {"command": "support", "description": "Contact admin & FAQs"},
@@ -79,6 +82,9 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
     "btn_withdraw": "💸 Withdraw",
     "btn_support": "💬 Support",
     "btn_statistics": "📊 Stats",
+    "btn_leaderboard": "🏆 Leaderboard",
+    "btn_tasks": "📋 Tasks",
+    "btn_redeem": "🎟 Redeem",
     "btn_admin_panel": "🛠 Admin",
     # Membership & Menu
     "txt_start_join_channels": (
@@ -232,6 +238,36 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
         "{profile_checks}\n\n"
         "Update your Telegram profile and tap <b>✅ Check Again</b>."
     ),
+    # Engagement, Promo, Tasks, Wallet Safety & Anti-Fraud
+    "txt_leaderboard": (
+        "🏆 <b>Top Referrers Leaderboard</b>\n\n"
+        "{leaderboard_rows}\n\n"
+        "Invite friends with /referral to climb the ranks!"
+    ),
+    "txt_leaderboard_empty": "No referrals recorded yet. Be the first on the leaderboard!",
+    "txt_redeem_prompt": "🎟 Send your <b>Promo / Gift Code</b> below (or /cancel):",
+    "txt_redeem_success": (
+        "🎉 <b>Promo Code Redeemed!</b>\n\n"
+        "Code: <code>{promo_code}</code>\n"
+        "Reward: <b>+{amount} {coin_name}</b>\n"
+        "Balance: <b>{balance} {coin_name}</b>"
+    ),
+    "txt_redeem_invalid": "❌ Invalid, expired, fully claimed, or already used promo code.",
+    "txt_tasks_list": (
+        "📋 <b>Available Tasks &amp; Offers</b>\n\n"
+        "Complete tasks below to earn extra <b>{coin_name}</b>:"
+    ),
+    "txt_tasks_empty": "📭 No tasks are available right now. Check back later!",
+    "txt_task_claimed": "✅ Task completed! You earned <b>+{amount} {coin_name}</b>.",
+    "txt_wallet_duplicate": "⛔ This {wallet_type} is already linked to another account.",
+    "txt_wallet_locked": "🔒 You cannot change your {wallet_type} while a withdrawal request is pending.",
+    "txt_withdraw_pending_exists": "⏳ You already have a pending withdrawal request. Wait for review before creating another.",
+    "txt_rate_limited": "⏳ Slow down! Please wait a few seconds before sending another request.",
+    "txt_clawback_notice": (
+        "⚠️ <b>Referral Audit Adjustment</b>\n\n"
+        "<b>{clawback_count}</b> referral(s) left the required channels or were removed, "
+        "so <b>{amount} {coin_name}</b> was deducted."
+    ),
 }
 
 DEFAULT_BOT_CONFIG: dict[str, object] = {
@@ -248,8 +284,21 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "ref_bonus": 5.0,
     "referral_require_referred_fsub": True,
     "referral_require_referrer_fsub": False,
+    "referral_clawback_enabled": False,
+    "streak_bonus_enabled": True,
+    "streak_bonus_step": 2.0,
+    "streak_max_days": 7,
+    "leaderboard_enabled": True,
+    "promo_codes_enabled": True,
+    "tasks_enabled": True,
+    "tasks": [],
     "min_withdraw": 50.0,
     "max_withdraw": 5000.0,
+    "wallet_block_duplicates": True,
+    "wallet_lock_on_pending_withdraw": True,
+    "allow_multiple_pending_withdrawals": False,
+    "rate_limit_max_per_minute": 30,
+    "rate_limit_cooldown_seconds": 0.0,
     "daily_bonus_enabled": True,
     "withdrawals_enabled": True,
     "video_rewards_enabled": False,
@@ -281,8 +330,11 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "verify_phone_enabled": False,
     "verify_phone_block_duplicates": True,
     "verify_phone_allowed_prefixes": "",
+    "verify_phone_blocked_prefixes": "",
     "verify_ip_enabled": False,
     "verify_ip_block_duplicates": True,
+    "verify_ip_block_vpn": True,
+    "verify_device_fingerprint_enabled": True,
     "verify_ip_allowed_countries": "",
     "verify_avatar_enabled": True,
     "verify_username_enabled": True,

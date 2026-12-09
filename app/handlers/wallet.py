@@ -103,6 +103,16 @@ async def handle_setwallet(ctx: BotContext) -> None:
 async def handle_wallet_prompt(ctx: BotContext) -> None:
     """Prompt the user to enter their payout wallet address and enter /wallet state."""
     config = ctx.db.get_bot_config()
+    if config.get("wallet_lock_on_pending_withdraw", True) and ctx.db.has_pending_withdrawal(
+        ctx.user_id
+    ):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_wallet_locked", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
     ctx.db.set_user_state(ctx.user_id, {"command": "/wallet"})
     await ctx.tg.send_message(
         ctx.chat_id,
@@ -114,10 +124,30 @@ async def handle_wallet_prompt(ctx: BotContext) -> None:
 async def handle_wallet_reply(ctx: BotContext) -> None:
     """Persist the user's wallet address and display confirmation + profile."""
     config = ctx.db.get_bot_config()
+    if config.get("wallet_lock_on_pending_withdraw", True) and ctx.db.has_pending_withdrawal(
+        ctx.user_id
+    ):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_wallet_locked", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
     wallet_addr = ctx.text.strip()
     if not wallet_addr:
         await ctx.tg.send_message(ctx.chat_id, "⚠️ Please send a valid wallet address.")
         return
+
+    if config.get("wallet_block_duplicates", True):
+        other = ctx.db.find_other_user_by_wallet(wallet_addr, ctx.user_id)
+        if other:
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                render_dynamic_text(config, "txt_wallet_duplicate", ctx=ctx),
+                parse_mode="HTML",
+            )
+            return
 
     ctx.db.set_user_wallet(ctx.user_id, wallet_addr)
     ctx.user_doc = ctx.db.get_user(ctx.user_id) or ctx.user_doc
@@ -146,6 +176,16 @@ async def handle_withdraw(ctx: BotContext) -> None:
         return
 
     if not await check_required_channel(ctx, config):
+        return
+
+    if not config.get("allow_multiple_pending_withdrawals", False) and ctx.db.has_pending_withdrawal(
+        ctx.user_id
+    ):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_pending_exists", ctx=ctx),
+            parse_mode="HTML",
+        )
         return
 
     user = ctx.db.get_user(ctx.user_id) or ctx.user_doc

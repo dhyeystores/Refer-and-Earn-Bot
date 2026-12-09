@@ -18,6 +18,7 @@ from app.handlers.common import (
     require_admin,
     require_owner,
     resolve_log_target,
+    run_referral_clawback_for_user,
 )
 
 
@@ -616,6 +617,15 @@ async def handle_approve(ctx: BotContext) -> None:
     amt = float(req.get("amount", 0.0))
     inr_str = format_inr(amt, rate)
     user_id = int(req["user_id"])
+
+    clawback_line = ""
+    if config.get("referral_clawback_enabled", False):
+        cb_cnt, cb_amt = await run_referral_clawback_for_user(
+            ctx.db, ctx.tg, config, user_id
+        )
+        if cb_cnt > 0:
+            clawback_line = f"\n⚠️ <b>Clawback Applied:</b> {cb_cnt} ref(s), -{format_num(cb_amt)} {coin_name}"
+
     ctx.db.release_locked_balance(user_id, amt, refund_to_balance=False)
 
     ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
@@ -646,6 +656,7 @@ async def handle_approve(ctx: BotContext) -> None:
         f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n"
         f"💳 <b>Wallet:</b> <code>{escape_html(req.get('wallet'))}</code>\n"
         f"🔖 <b>Request ID:</b> <code>{req['wid']}</code>"
+        f"{clawback_line}"
     )
     if ctx.is_callback and ctx.message_id:
         await ctx.tg.edit_message_text(

@@ -333,6 +333,22 @@ async def handle_phone_reply(ctx: BotContext) -> None:
             )
             return
 
+    blocked_raw = str(config.get("verify_phone_blocked_prefixes") or "").strip()
+    if blocked_raw:
+        blocked = [
+            re.sub(r"\D", "", p.strip())
+            for p in blocked_raw.split(",")
+            if re.sub(r"\D", "", p.strip())
+        ]
+        if blocked and any(digits.startswith(p) for p in blocked):
+            ctx.db.set_user_state(ctx.user_id, {"command": "/verifyPhone"})
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                render_dynamic_text(config, "txt_verify_phone_country", ctx=ctx),
+                parse_mode="HTML",
+            )
+            return
+
     normalized = f"+{digits}"
     if config.get("verify_phone_block_duplicates", True):
         other = ctx.db.find_other_user_by_phone(normalized, ctx.user_id)

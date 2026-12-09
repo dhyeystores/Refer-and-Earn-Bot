@@ -60,6 +60,10 @@ class BotDatabase:
         self.withdrawals = db["withdrawals"]
         self.bot_settings = db["settings"]
         self.pending_deletes = db["pending_deletes"]
+        self.promo_codes = db["promo_codes"]
+        self.promo_claims = db["promo_claims"]
+        self.task_claims = db["task_claims"]
+        self.rate_limits = db["rate_limits"]
 
     def ensure_indexes(self) -> None:
         """Create required MongoDB indexes idempotently."""
@@ -71,6 +75,14 @@ class BotDatabase:
             [("status", ASCENDING), ("user_id", ASCENDING)]
         )
         self.pending_deletes.create_index([("delete_at", ASCENDING)])
+        self.promo_codes.create_index([("code", ASCENDING)], unique=True)
+        self.promo_claims.create_index(
+            [("code", ASCENDING), ("user_id", ASCENDING)], unique=True
+        )
+        self.task_claims.create_index(
+            [("task_id", ASCENDING), ("user_id", ASCENDING)], unique=True
+        )
+        self.rate_limits.create_index([("user_id", ASCENDING)], unique=True)
 
     def ping(self) -> bool:
         """Check MongoDB Atlas connectivity."""
@@ -188,6 +200,7 @@ class BotDatabase:
                 "balance": 0.0,
                 "locked_balance": 0.0,
                 "wallet": None,
+                "wallet_normalized": None,
                 "is_banned": False,
                 "is_admin": False,
                 "referral_count": 0,
@@ -205,6 +218,8 @@ class BotDatabase:
                 "ip_verified": False,
                 "verified_ip": None,
                 "verified_country": None,
+                "device_hash": None,
+                "bonus_streak": 0,
                 "unlocked_video_index": 0,
                 "video_unlocked": False,
                 "bonus_last_time": None,
@@ -283,10 +298,41 @@ class BotDatabase:
         )
 
     def set_user_wallet(self, telegram_id: int, wallet: str) -> None:
-        """Save the user's payout wallet address."""
+        """Save the user's payout wallet address and normalized lookup key."""
+        cleaned = wallet.strip()
         self.users.update_one(
             {"telegram_id": telegram_id},
-            {"$set": {"wallet": wallet, "updated_at": utc_now()}},
+            {
+                "$set": {
+                    "wallet": cleaned,
+                    "wallet_normalized": cleaned.lower(),
+                    "updated_at": utc_now(),
+                }
+            },
+        )
+
+    def find_other_user_by_wallet(
+        self, wallet: str, exclude_user_id: int
+    ) -> dict[str, Any] | None:
+        """Check if another user already uses the same normalized wallet address."""
+        norm = wallet.strip().lower()
+        if not norm:
+            return None
+        return self.users.find_one(
+            {
+                "telegram_id": {"$ne": exclude_user_id},
+                "$or": [
+                    {"wallet_normalized": norm},
+                    {"wallet": wallet.strip()},
+                ],
+            }
+        )
+
+    def has_pending_withdrawal(self, user_id: int) -> bool:
+        """Return True if the user currently has any pending withdrawal."""
+        return (
+            self.withdrawals.find_one({"user_id": int(user_id), "status": "pending"})
+            is not None
         )
 
     def mark_captcha_verified(self, telegram_id: int) -> None:
@@ -334,19 +380,34 @@ class BotDatabase:
         )
 
     def mark_ip_verified(
-        self, telegram_id: int, ip_address: str, country: str = ""
+        self,
+        telegram_id: int,
+        ip_address: str,
+        country: str = "",
+        device_hash: str = "",
     ) -> None:
-        """Mark a user as IP-verified and store their verified IP and country."""
+        """Mark a user as IP/device-verified and store their verified IP, country, and device."""
+        fields: dict[str, Any] = {
+            "ip_verified": True,
+            "verified_ip": ip_address,
+            "verified_country": country or None,
+            "updated_at": utc_now(),
+        }
+        if device_hash:
+            fields["device_hash"] = device_hash
         self.users.update_one(
             {"telegram_id": telegram_id},
-            {
-                "$set": {
-                    "ip_verified": True,
-                    "verified_ip": ip_address,
-                    "verified_country": country or None,
-                    "updated_at": utc_now(),
-                }
-            },
+            {"$set": fields},
+        )
+
+    def find_other_user_by_device(
+        self, device_hash: str, exclude_user_id: int
+    ) -> dict[str, Any] | None:
+        """Check if another user already verified from the same browser fingerprint."""
+        if not device_hash:
+            return None
+        return self.users.find_one(
+            {"device_hash": device_hash, "telegram_id": {"$ne": exclude_user_id}}
         )
 
     def find_other_user_by_ip(
@@ -628,9 +689,45 @@ class BotDatabase:
         now: datetime | None = None,
     ) -> tuple[bool, float, int]:
         """Attempt an atomic bonus claim using configurable cooldown hours."""
+        ok, new_bal, rem, _streak, _awarded = self.claim_daily_bonus_with_streak(
+            telegram_id,
+            bonus_amount,
+            cooldown_hours=cooldown_hours,
+            streak_enabled=False,
+            now=now,
+        )
+        return ok, new_bal, rem
+
+    def claim_daily_bonus_with_streak(
+        self,
+        telegram_id: int,
+        base_bonus: float,
+        *,
+        cooldown_hours: float = 24.0,
+        streak_enabled: bool = True,
+        streak_step: float = 2.0,
+        streak_max_days: int = 7,
+        now: datetime | None = None,
+    ) -> tuple[bool, float, int, int, float]:
+        """Attempt an atomic bonus claim with optional consecutive daily streak reward."""
         current_time = now or utc_now()
         cooldown = max(0.0, float(cooldown_hours))
         cutoff = current_time - timedelta(hours=cooldown)
+
+        user_before = self.get_user(telegram_id) or {}
+        prev_last = user_before.get("bonus_last_time")
+        prev_streak = int(user_before.get("bonus_streak", 0) or 0)
+
+        new_streak = 1
+        if streak_enabled and isinstance(prev_last, datetime):
+            if prev_last.tzinfo is None:
+                prev_last = prev_last.replace(tzinfo=timezone.utc)
+            grace_hours = max(48.0, cooldown * 2.0)
+            if prev_last >= current_time - timedelta(hours=grace_hours):
+                new_streak = min(max(1, int(streak_max_days)), max(1, prev_streak) + 1)
+
+        extra = max(0.0, float(streak_step)) * (new_streak - 1) if streak_enabled else 0.0
+        total_award = round(float(base_bonus) + extra, 4)
 
         updated = self.users.find_one_and_update(
             {
@@ -642,13 +739,23 @@ class BotDatabase:
                 ],
             },
             {
-                "$set": {"bonus_last_time": current_time, "updated_at": current_time},
-                "$inc": {"balance": bonus_amount},
+                "$set": {
+                    "bonus_last_time": current_time,
+                    "bonus_streak": new_streak if streak_enabled else 0,
+                    "updated_at": current_time,
+                },
+                "$inc": {"balance": total_award},
             },
             return_document=ReturnDocument.AFTER,
         )
         if updated is not None:
-            return True, float(updated.get("balance", 0.0)), 0
+            return (
+                True,
+                float(updated.get("balance", 0.0)),
+                0,
+                int(updated.get("bonus_streak", new_streak)),
+                total_award,
+            )
 
         user = self.get_user(telegram_id)
         last_time = user.get("bonus_last_time") if user else None
@@ -660,7 +767,13 @@ class BotDatabase:
             )
         else:
             remaining = 0
-        return False, float(user.get("balance", 0.0)) if user else 0.0, remaining
+        return (
+            False,
+            float(user.get("balance", 0.0)) if user else 0.0,
+            remaining,
+            int(user.get("bonus_streak", 0)) if user else 0,
+            0.0,
+        )
 
     def claim_welcome_bonus(
         self, telegram_id: int, bonus_amount: float
@@ -850,3 +963,237 @@ class BotDatabase:
         self.pending_deletes.delete_many(
             {"chat_id": chat_id, "message_id": message_id}
         )
+
+    def get_top_referrers(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Return non-banned users ordered by highest referral_count."""
+        users = [
+            u
+            for u in self.users.find({"is_banned": {"$ne": True}})
+            if int(u.get("referral_count", 0) or 0) > 0
+        ]
+        users.sort(
+            key=lambda u: (
+                int(u.get("referral_count", 0) or 0),
+                float(u.get("referral_earned", 0.0) or 0.0),
+            ),
+            reverse=True,
+        )
+        return users[:limit]
+
+    def list_active_referrals_by_referrer(self, referrer_id: int) -> list[dict[str, Any]]:
+        """List non-clawed-back referral records attributed to a referrer."""
+        return list(
+            self.referrals.find(
+                {"referrer_id": int(referrer_id), "clawed_back": {"$ne": True}}
+            )
+        )
+
+    def clawback_referral(self, referrer_id: int, referred_id: int, amount: float) -> bool:
+        """Mark a referral clawed back once and deduct awarded points from referrer."""
+        now = utc_now()
+        updated_ref = self.referrals.find_one_and_update(
+            {
+                "referrer_id": int(referrer_id),
+                "referred_id": int(referred_id),
+                "clawed_back": {"$ne": True},
+            },
+            {"$set": {"clawed_back": True, "clawed_back_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated_ref is None:
+            return False
+
+        referrer = self.get_user(int(referrer_id))
+        if referrer:
+            new_bal = round(max(0.0, float(referrer.get("balance", 0.0)) - float(amount)), 4)
+            new_cnt = max(0, int(referrer.get("referral_count", 0)) - 1)
+            new_earned = round(max(0.0, float(referrer.get("referral_earned", 0.0)) - float(amount)), 4)
+            self.users.update_one(
+                {"telegram_id": int(referrer_id)},
+                {
+                    "$set": {
+                        "balance": new_bal,
+                        "referral_count": new_cnt,
+                        "referral_earned": new_earned,
+                        "updated_at": now,
+                    }
+                },
+            )
+        return True
+
+    def check_rate_limit(
+        self,
+        user_id: int,
+        min_cooldown_seconds: float = 0.0,
+        max_per_minute: int = 30,
+        now: datetime | None = None,
+    ) -> bool:
+        """Return True if user request is within configured rate limits; False if throttled."""
+        if min_cooldown_seconds <= 0 and max_per_minute <= 0:
+            return True
+
+        current_time = now or utc_now()
+        doc = self.rate_limits.find_one({"user_id": int(user_id)})
+        if doc is None:
+            try:
+                self.rate_limits.insert_one(
+                    {
+                        "user_id": int(user_id),
+                        "last_at": current_time,
+                        "window_start": current_time,
+                        "count": 1,
+                    }
+                )
+            except DuplicateKeyError:
+                pass
+            return True
+
+        last_at = doc.get("last_at")
+        if isinstance(last_at, datetime):
+            if last_at.tzinfo is None:
+                last_at = last_at.replace(tzinfo=timezone.utc)
+            if min_cooldown_seconds > 0 and (current_time - last_at).total_seconds() < min_cooldown_seconds:
+                return False
+
+        window_start = doc.get("window_start")
+        count = int(doc.get("count", 0) or 0)
+        if isinstance(window_start, datetime):
+            if window_start.tzinfo is None:
+                window_start = window_start.replace(tzinfo=timezone.utc)
+            elapsed = (current_time - window_start).total_seconds()
+        else:
+            elapsed = 999.0
+
+        if elapsed >= 60.0:
+            self.rate_limits.update_one(
+                {"user_id": int(user_id)},
+                {
+                    "$set": {
+                        "last_at": current_time,
+                        "window_start": current_time,
+                        "count": 1,
+                    }
+                },
+            )
+            return True
+
+        if max_per_minute > 0 and count >= int(max_per_minute):
+            return False
+
+        self.rate_limits.update_one(
+            {"user_id": int(user_id)},
+            {"$set": {"last_at": current_time}, "$inc": {"count": 1}},
+        )
+        return True
+
+    def create_promo_code(
+        self,
+        code: str,
+        reward: float,
+        max_uses: int = 100,
+        expires_hours: float = 0.0,
+    ) -> dict[str, Any]:
+        """Create a new promo / gift code in MongoDB."""
+        cleaned = code.strip().upper()
+        now = utc_now()
+        expires_at = (
+            now + timedelta(hours=float(expires_hours))
+            if float(expires_hours or 0) > 0
+            else None
+        )
+        doc = {
+            "code": cleaned,
+            "reward": round(max(0.0, float(reward)), 4),
+            "max_uses": max(1, int(max_uses)),
+            "used_count": 0,
+            "active": True,
+            "expires_at": expires_at,
+            "created_at": now,
+        }
+        self.promo_codes.insert_one(doc)
+        return doc
+
+    def list_promo_codes(self) -> list[dict[str, Any]]:
+        """List all promo codes newest first."""
+        return list(self.promo_codes.find({}).sort("created_at", DESCENDING))
+
+    def toggle_promo_code(self, code: str) -> dict[str, Any] | None:
+        """Toggle active status of a promo code."""
+        cleaned = code.strip().upper()
+        doc = self.promo_codes.find_one({"code": cleaned})
+        if not doc:
+            return None
+        return self.promo_codes.find_one_and_update(
+            {"code": cleaned},
+            {"$set": {"active": not bool(doc.get("active", True))}},
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def delete_promo_code(self, code: str) -> None:
+        """Delete a promo code and its claim records."""
+        cleaned = code.strip().upper()
+        self.promo_codes.delete_many({"code": cleaned})
+        self.promo_claims.delete_many({"code": cleaned})
+
+    def redeem_promo_code(
+        self, user_id: int, code: str, now: datetime | None = None
+    ) -> tuple[bool, str, float, float]:
+        """Atomically redeem a promo code once per user within usage & expiry limits."""
+        cleaned = code.strip().upper()
+        if not cleaned:
+            return False, "invalid", 0.0, 0.0
+
+        current_time = now or utc_now()
+        promo = self.promo_codes.find_one({"code": cleaned})
+        if not promo or not promo.get("active", True):
+            return False, "invalid", 0.0, 0.0
+
+        expires_at = promo.get("expires_at")
+        if isinstance(expires_at, datetime):
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if current_time > expires_at:
+                return False, "expired", 0.0, 0.0
+
+        if int(promo.get("used_count", 0)) >= int(promo.get("max_uses", 1)):
+            return False, "limit", 0.0, 0.0
+
+        try:
+            self.promo_claims.insert_one(
+                {"code": cleaned, "user_id": int(user_id), "claimed_at": current_time}
+            )
+        except DuplicateKeyError:
+            return False, "already", 0.0, 0.0
+
+        reward = float(promo.get("reward", 0.0))
+        self.promo_codes.update_one(
+            {"code": cleaned},
+            {"$inc": {"used_count": 1}},
+        )
+        new_bal = self.add_balance(int(user_id), reward)
+        return True, "ok", reward, new_bal
+
+    def get_completed_task_ids(self, user_id: int) -> set[str]:
+        """Return set of task IDs already claimed by the user."""
+        return {
+            str(doc["task_id"])
+            for doc in self.task_claims.find({"user_id": int(user_id)})
+        }
+
+    def claim_task_reward(
+        self, user_id: int, task_id: str, reward: float
+    ) -> tuple[bool, float]:
+        """Atomically claim a one-time task reward for a user."""
+        try:
+            self.task_claims.insert_one(
+                {
+                    "task_id": str(task_id),
+                    "user_id": int(user_id),
+                    "claimed_at": utc_now(),
+                }
+            )
+        except DuplicateKeyError:
+            return False, 0.0
+
+        new_bal = self.add_balance(int(user_id), float(reward))
+        return True, new_bal
