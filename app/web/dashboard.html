@@ -306,6 +306,7 @@
           <div class="card">
             <h3>Rewards, Cooldowns & Withdrawal Limits</h3>
             <div class="form-grid">
+              <div class="field"><label>Welcome Bonus (Points)</label><input type="number" step="0.1" name="welcome_bonus" /></div>
               <div class="field"><label>Bonus Amount (Points)</label><input type="number" step="0.1" name="bonus" /></div>
               <div class="field"><label>Bonus Interval (Hours)</label><input type="number" step="0.5" name="bonus_cooldown_hours" /></div>
               <div class="field"><label>Per Referral Reward (Points)</label><input type="number" step="0.1" name="ref_bonus" /></div>
@@ -313,6 +314,7 @@
               <div class="field"><label>Maximum Withdrawal (Points)</label><input type="number" step="0.1" name="max_withdraw" /></div>
             </div>
             <div class="form-grid">
+              <label class="check-row"><input type="checkbox" name="welcome_bonus_enabled" /> Enable Welcome Bonus (on /start before joining)</label>
               <label class="check-row"><input type="checkbox" name="daily_bonus_enabled" /> Enable Bonus (/bonus)</label>
               <label class="check-row"><input type="checkbox" name="withdrawals_enabled" /> Enable Withdrawals (/withdraw)</label>
             </div>
@@ -326,8 +328,10 @@
             <p class="hint">
               Add the bot as <b>Admin</b> in each public/private channel or group. For private chats, use numeric ID (e.g. <code>-1001234567890</code>) and paste an invite link (<code>https://t.me/+...</code>) or leave invite link blank to auto-create one.
             </p>
-            <div style="margin-bottom:12px">
+            <div class="form-grid" style="margin-bottom:12px">
               <label class="check-row"><input type="checkbox" name="force_sub_enabled" /> Enable Force-Sub Verification</label>
+              <label class="check-row"><input type="checkbox" name="referral_require_referred_fsub" /> Referred User Must Join Force-Sub for Credit</label>
+              <label class="check-row"><input type="checkbox" name="referral_require_referrer_fsub" /> Referrer Must Also Join Force-Sub for Credit</label>
             </div>
             <div id="forceSubContainer" style="margin-bottom:16px"></div>
             <div class="form-grid">
@@ -552,6 +556,7 @@
       txt_profile: "/profile & /balance Command Text",
       txt_history: "/checkHistory Command Text",
       txt_history_empty: "Empty Transaction History Text",
+      txt_welcome_bonus: "Welcome Bonus Awarded Text (before joining)",
       txt_bonus_claimed: "/bonus Claimed Success Text",
       txt_bonus_cooldown: "/bonus Cooldown Active Text",
       txt_bonus_disabled: "/bonus Disabled Text",
@@ -562,6 +567,7 @@
       txt_referral_already: "Already Referred Warning Text",
       txt_referral_pending_join: "Referrer Alert: Pending Channel Join",
       txt_referral_earned: "Referrer Alert: Earned Reward",
+      txt_referral_missed_fsub: "Referrer Alert: Missed Reward (Not Joined Force-Sub)",
       txt_set_wallet_prompt: "/setwallet Prompt Text",
       txt_set_wallet_saved: "/setwallet Saved Confirmation",
       txt_withdraw_disabled: "/withdraw Disabled Text",

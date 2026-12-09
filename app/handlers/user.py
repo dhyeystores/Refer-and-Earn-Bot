@@ -20,14 +20,42 @@ from app.handlers.common import (
     render_dynamic_text,
     render_template,
     verify_membership_channels,
+    verify_membership_for_user,
 )
 
 
 async def finalize_pending_referral_and_notify(
     ctx: BotContext, config: dict
 ) -> None:
-    """Credit the pending referrer once all mandatory channels are joined."""
+    """Credit the pending referrer if referral & force-sub conditions are satisfied."""
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    pending_ref = user.get("pending_referrer_id")
+    if not pending_ref or user.get("is_referred"):
+        return
+
     per_refer = float(config.get("ref_bonus", 5.0))
+    ref_id_int = int(pending_ref)
+
+    if config.get("referral_require_referrer_fsub", False):
+        unjoined_ref, _ = await verify_membership_for_user(
+            ctx.db, ctx.tg, ref_id_int, config
+        )
+        if unjoined_ref:
+            ctx.db.users.update_one(
+                {"telegram_id": ctx.user_id},
+                {"$set": {"is_referred": True, "pending_referrer_id": None}},
+            )
+            await ctx.tg.send_message(
+                ref_id_int,
+                render_dynamic_text(
+                    config,
+                    "txt_referral_missed_fsub",
+                    per_refer=format_num(per_refer),
+                ),
+                parse_mode="HTML",
+            )
+            return
+
     awarded, ref_id, new_count = ctx.db.finalize_referral(ctx.user_id, per_refer)
     if not awarded or not ref_id:
         return
@@ -136,6 +164,24 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
             parse_mode="HTML",
         )
 
+    # Award one-time welcome bonus immediately without requiring fsub or verification
+    if config.get("welcome_bonus_enabled", True):
+        wb_amount = float(config.get("welcome_bonus", 5.0))
+        claimed_wb, _ = ctx.db.claim_welcome_bonus(ctx.user_id, wb_amount)
+        if claimed_wb:
+            coin_name = escape_html(config.get("coin_name") or "PTS")
+            ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+            ctx.db.add_user_history(
+                ctx.user_id,
+                f"➕ Welcome Bonus: <u>{format_num(wb_amount)} {coin_name}</u> {ts}",
+            )
+            ctx.user_doc = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                render_dynamic_text(config, "txt_welcome_bonus", ctx=ctx),
+                parse_mode="HTML",
+            )
+
     ref_id = parse_int_arg(ctx.args)
     if ref_id:
         status = ctx.db.set_pending_referrer(ctx.user_id, ref_id)
@@ -151,21 +197,24 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
                 render_dynamic_text(config, "txt_referral_already", ctx=ctx),
                 parse_mode="HTML",
             )
-        elif status == "ok" and config.get("membership_channels"):
-            referred_link = format_user_link(
-                ctx.user_id, ctx.first_name, ctx.last_name, ctx.username
-            )
-            await ctx.tg.send_message(
-                ref_id,
-                render_dynamic_text(
-                    config,
-                    "txt_referral_pending_join",
-                    ctx=ctx,
-                    referred_link=referred_link,
-                ),
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
+        elif status == "ok":
+            if not config.get("referral_require_referred_fsub", True):
+                await finalize_pending_referral_and_notify(ctx, config)
+            elif config.get("membership_channels") and config.get("force_sub_enabled", True):
+                referred_link = format_user_link(
+                    ctx.user_id, ctx.first_name, ctx.last_name, ctx.username
+                )
+                await ctx.tg.send_message(
+                    ref_id,
+                    render_dynamic_text(
+                        config,
+                        "txt_referral_pending_join",
+                        ctx=ctx,
+                        referred_link=referred_link,
+                    ),
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
 
     if not await check_required_channel(ctx, config):
         return

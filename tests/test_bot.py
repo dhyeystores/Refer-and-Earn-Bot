@@ -390,7 +390,7 @@ class ReferBotTests(unittest.TestCase):
         self.tg.chat_members[("@chan1", 201)] = "left"
         self.tg.chat_members[("@chan2", 201)] = "member"
         self.post_update(msg_update(201, "/start 100", first_name="U201", username="u201"))
-        self.assertEqual(self.db.get_user(100)["balance"], 0.0)
+        self.assertEqual(self.db.get_user(100)["balance"], 5.0)
         self.assertTrue(any("join the required" in m["text"].lower() for m in self.tg.sent_messages))
 
         # User joins both channels and taps ✅ Check -> referral credited & history added
@@ -404,8 +404,8 @@ class ReferBotTests(unittest.TestCase):
         ref_user = self.db.get_user(100)
         self.assertEqual(ref_user["referral_count"], 1)
         self.assertEqual(ref_user["referral_earned"], 5.0)
-        self.assertEqual(ref_user["balance"], 5.0)
-        self.assertEqual(len(ref_user["history"]), 1)
+        self.assertEqual(ref_user["balance"], 10.0)
+        self.assertEqual(len(ref_user["history"]), 2)
 
         # Referral menu & list
         self.post_update(cb_update(100, "/referral"))
@@ -420,17 +420,17 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(cb_update(300, "/bonus"))
         self.assertIn("+10 PTS added!", self.tg.sent_messages[-1]["text"])
         u = self.db.get_user(300)
-        self.assertEqual(u["balance"], 10.0)
-        self.assertEqual(len(u["history"]), 1)
+        self.assertEqual(u["balance"], 15.0)
+        self.assertEqual(len(u["history"]), 2)
 
         # Immediate second claim hits cooldown
         self.post_update(msg_update(300, "/bonus"))
         self.assertIn("Bonus already claimed", self.tg.sent_messages[-1]["text"])
-        self.assertEqual(self.db.get_user(300)["balance"], 10.0)
+        self.assertEqual(self.db.get_user(300)["balance"], 15.0)
 
     def test_monetary_withdraw_confirm_lock_approve_and_reject(self) -> None:
         owner = self.settings.owner_id
-        self.db.update_bot_config({"public_log_channel": "@payouts_pub"})
+        self.db.update_bot_config({"public_log_channel": "@payouts_pub", "welcome_bonus_enabled": False})
         self.post_update(msg_update(400, "/start"))
 
         # Zero balance check
@@ -577,7 +577,7 @@ class ReferBotTests(unittest.TestCase):
         self.post_update(msg_update(900, "💰 My Points", first_name="Zoe"))
         self.assertEqual(
             self.tg.sent_messages[-1]["text"],
-            "CUSTOM_POINTS Zoe: 0 CASH | PayPal Email: not set",
+            "CUSTOM_POINTS Zoe: 5 CASH | PayPal Email: not set",
         )
 
         # Custom FAQ renders cleanly
@@ -765,7 +765,7 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(ok_ip.status_code, 200)
         self.assertTrue(self.db.get_user(1001)["ip_verified"])
         self.assertEqual(self.db.get_user(1000)["referral_count"], 1)
-        self.assertEqual(self.db.get_user(1000)["balance"], 5.0)
+        self.assertEqual(self.db.get_user(1000)["balance"], 10.0)
 
         # Admin reset-verify clears flags
         rst = self.client.post("/api/admin/users/1001/reset-verify")
@@ -835,6 +835,119 @@ class ReferBotTests(unittest.TestCase):
         self.tg.chat_members[("@pub_chan", 1101)] = "left"
         self.post_update(msg_update(1101, "/start", first_name="Bypass"))
         self.assertIn("Welcome to", self.tg.sent_messages[-1]["text"])
+
+    def test_old_user_gate_welcome_bonus_and_referrer_fsub(self) -> None:
+        self._authenticate_dashboard()
+        res = self.client.put(
+            "/api/admin/settings",
+            json={
+                "force_sub_enabled": True,
+                "membership_channels": [
+                    {
+                        "chat_id": "@gate_chan",
+                        "title": "Gate Channel",
+                        "invite_link": "",
+                        "kind": "public_channel",
+                    }
+                ],
+                "verify_captcha_enabled": True,
+                "welcome_bonus_enabled": True,
+                "welcome_bonus": 7.5,
+                "ref_bonus": 10.0,
+                "referral_require_referred_fsub": True,
+                "referral_require_referrer_fsub": True,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+
+        # 1) Seed an old unverified user with stale /wallet pending_state in DB
+        self.db.users.insert_one(
+            {
+                "telegram_id": 2000,
+                "username": "olduser",
+                "first_name": "OldUser",
+                "balance": 12.0,
+                "captcha_verified": False,
+                "phone_verified": False,
+                "ip_verified": False,
+                "welcome_bonus_claimed": False,
+                "pending_state": {"cmd": "/wallet", "step": "await_input"},
+            }
+        )
+        self.tg.chat_members[("@gate_chan", 2000)] = "left"
+
+        # Old user tries /profile, arbitrary text, and stale /wallet -> all blocked by Force-Sub
+        self.post_update(msg_update(2000, "/profile", first_name="OldUser"))
+        kb1 = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
+        self.assertTrue(any("Gate Channel" in btn.get("text", "") for row in kb1 for btn in row))
+        self.post_update(msg_update(2000, "TOLD_WALLET_TEXT", first_name="OldUser"))
+        kb2 = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"]
+        self.assertTrue(any("Gate Channel" in btn.get("text", "") for row in kb2 for btn in row))
+        self.assertNotEqual(self.db.get_user(2000).get("wallet"), "TOLD_WALLET_TEXT")
+
+        # Old user joins Force-Sub -> still blocked on /profile by Captcha verification
+        self.tg.chat_members[("@gate_chan", 2000)] = "member"
+        self.post_update(msg_update(2000, "/profile", first_name="OldUser"))
+        self.assertIn("Human Verification", self.tg.sent_messages[-1]["text"])
+
+        # Completes captcha -> now can use /profile
+        code_2000 = self.db.get_user(2000)["pending_state"]["code"]
+        self.post_update(msg_update(2000, code_2000, first_name="OldUser"))
+        self.assertTrue(self.db.get_user(2000)["captcha_verified"])
+        self.post_update(msg_update(2000, "/profile", first_name="OldUser"))
+        self.assertIn("Your Balance", self.tg.sent_messages[-1]["text"])
+        self.assertIn("12 PTS", self.tg.sent_messages[-1]["text"])
+
+        # 2) New referred user 2001 starts BEFORE joining Force-Sub & BEFORE verification
+        #    -> receives welcome bonus (7.5) immediately once, even while blocked at Force-Sub!
+        self.tg.chat_members[("@gate_chan", 2001)] = "left"
+        # Simulate referrer 2000 leaving Force-Sub before 2001 completes verification
+        self.tg.chat_members[("@gate_chan", 2000)] = "left"
+
+        self.post_update(msg_update(2001, "/start 2000", first_name="NewRef"))
+        u2001 = self.db.get_user(2001)
+        self.assertEqual(u2001["balance"], 7.5)
+        self.assertTrue(u2001["welcome_bonus_claimed"])
+        self.assertTrue(
+            any(m["chat_id"] == 2001 and "7.5" in m["text"] for m in self.tg.sent_messages)
+        )
+
+        # Repeating /start must NOT duplicate welcome bonus
+        self.post_update(msg_update(2001, "/start", first_name="NewRef"))
+        self.assertEqual(self.db.get_user(2001)["balance"], 7.5)
+
+        # User 2001 joins Force-Sub & passes captcha; referrer 2000 is NOT in Force-Sub -> no credit
+        self.tg.chat_members[("@gate_chan", 2001)] = "member"
+        self.post_update(cb_update(2001, "/joined", first_name="NewRef"))
+        code_2001 = self.db.get_user(2001)["pending_state"]["code"]
+        self.post_update(msg_update(2001, code_2001, first_name="NewRef"))
+        self.assertEqual(self.db.get_user(2000)["balance"], 12.0)
+        self.assertEqual(self.db.get_user(2000).get("referral_count", 0), 0)
+        self.assertTrue(
+            any(
+                m["chat_id"] == 2000 and "missed" in m["text"].lower()
+                for m in self.tg.sent_messages
+            )
+        )
+
+        # 3) Referrer 2000 rejoins Force-Sub -> new referred user 2002 credits referrer 2000
+        #    Also test referral_require_referred_fsub=False credits immediately on /start when unverified?
+        #    No: verification gate still delays referral until verified unless captcha disabled too;
+        #    let's disable captcha so 2002 credits immediately on /start even while not in fsub!
+        self.client.put(
+            "/api/admin/settings",
+            json={
+                "verify_captcha_enabled": False,
+                "referral_require_referred_fsub": False,
+                "referral_require_referrer_fsub": True,
+            },
+        )
+        self.tg.chat_members[("@gate_chan", 2000)] = "member"
+        self.tg.chat_members[("@gate_chan", 2002)] = "left"
+        self.post_update(msg_update(2002, "/start 2000", first_name="FastRef"))
+        self.assertEqual(self.db.get_user(2002)["balance"], 7.5)
+        self.assertEqual(self.db.get_user(2000)["balance"], 22.0)
+        self.assertEqual(self.db.get_user(2000)["referral_count"], 1)
 
 
 if __name__ == "__main__":

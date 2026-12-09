@@ -290,10 +290,26 @@ async def process_update(
             await tg.send_message(ctx.chat_id, maint_msg)
             return
 
+        pending_state = user_doc.get("pending_state")
+        pending_cmd = str((pending_state or {}).get("command") or "")
+
+        # Enforce mandatory channels & verification for ALL users (old and new)
+        # before any non-verification action, stale state, or free-text message.
+        if not is_admin:
+            if not is_callback and pending_cmd in {"/verifyCaptcha", "/verifyPhone"} and not cmd.startswith("/"):
+                await _dispatch_pending_state(ctx, pending_state)
+                return
+
+            if cmd not in {"/start", "/joined", "/newcaptcha", "/checkverify"}:
+                if not await check_required_channel(ctx, config):
+                    return
+                if not await verify.run_verification_gate(ctx, config):
+                    return
+
         if not is_callback and (
             raw_text.strip() == "⛔ Cancel" or cmd == "/cancel"
         ):
-            if user_doc.get("pending_state"):
+            if pending_state:
                 db.set_user_state(ctx.user_id, None)
             await tg.send_message(
                 ctx.chat_id,
@@ -302,19 +318,12 @@ async def process_update(
             )
             return
 
-        pending_state = user_doc.get("pending_state")
         if not is_callback and pending_state and not cmd.startswith("/"):
             await _dispatch_pending_state(ctx, pending_state)
             return
 
         if not is_callback and pending_state and cmd.startswith("/"):
             db.set_user_state(ctx.user_id, None)
-
-        if cmd and cmd not in {"/start", "/joined", "/newcaptcha", "/checkverify"} and not is_admin:
-            if not await check_required_channel(ctx, config):
-                return
-            if not await verify.run_verification_gate(ctx, config):
-                return
 
         if cmd:
             await _dispatch_command(ctx, cmd, is_new)

@@ -196,6 +196,7 @@ class BotDatabase:
                 "pending_referrer_id": None,
                 "is_referred": False,
                 "history": [],
+                "welcome_bonus_claimed": False,
                 "captcha_verified": False,
                 "phone_verified": False,
                 "phone_number": None,
@@ -642,6 +643,25 @@ class BotDatabase:
         else:
             remaining = 0
         return False, float(user.get("balance", 0.0)) if user else 0.0, remaining
+
+    def claim_welcome_bonus(
+        self, telegram_id: int, bonus_amount: float
+    ) -> tuple[bool, float]:
+        """Atomically award one-time welcome bonus on first /start."""
+        if bonus_amount <= 0:
+            return False, 0.0
+        now = utc_now()
+        updated = self.users.find_one_and_update(
+            {"telegram_id": telegram_id, "welcome_bonus_claimed": {"$ne": True}},
+            {
+                "$set": {"welcome_bonus_claimed": True, "updated_at": now},
+                "$inc": {"balance": float(bonus_amount)},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            return False, 0.0
+        return True, float(updated.get("balance", 0.0))
 
     def increment_unlocked_video(self, telegram_id: int, new_index: int) -> None:
         """Persist the user's unlocked video progress."""

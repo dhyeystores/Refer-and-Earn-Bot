@@ -49,9 +49,13 @@ EDITABLE_CONFIG_KEYS = {
     "currency_symbol",
     "coin_to_inr_rate",
     "wallet_type",
+    "welcome_bonus_enabled",
+    "welcome_bonus",
     "bonus",
     "bonus_cooldown_hours",
     "ref_bonus",
+    "referral_require_referred_fsub",
+    "referral_require_referrer_fsub",
     "min_withdraw",
     "max_withdraw",
     "daily_bonus_enabled",
@@ -435,6 +439,7 @@ async def admin_update_settings(
             updates["commands_sync_hash"] = ""
         elif key in {
             "coin_to_inr_rate",
+            "welcome_bonus",
             "bonus",
             "bonus_cooldown_hours",
             "ref_bonus",
@@ -452,12 +457,15 @@ async def admin_update_settings(
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"{key} must be integer") from exc
         elif key in {
+            "welcome_bonus_enabled",
             "daily_bonus_enabled",
             "withdrawals_enabled",
             "video_rewards_enabled",
             "protect_video_content",
             "do_log_bonus",
             "force_sub_enabled",
+            "referral_require_referred_fsub",
+            "referral_require_referrer_fsub",
             "auto_sync_commands",
             "verify_captcha_enabled",
             "verify_phone_enabled",

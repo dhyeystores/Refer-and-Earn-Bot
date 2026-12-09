@@ -115,6 +115,7 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
     "txt_history": "<b>Recent Activity</b>\n\n{history}",
     "txt_history_empty": "No recent activity yet.",
     # Bonus
+    "txt_welcome_bonus": "🎁 <b>Welcome Bonus:</b> You received <b>+{welcome_bonus} {coin_name}</b>!",
     "txt_bonus_claimed": (
         "🎁 <b>+{bonus} {coin_name} added!</b>\n\n"
         "Balance: <b>{balance} {coin_name}</b>"
@@ -142,6 +143,9 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
     ),
     "txt_referral_earned": (
         "🎉 <b>+{per_refer} {coin_name}</b> from {referred_link}!"
+    ),
+    "txt_referral_missed_fsub": (
+        "⚠️ A user joined via your link, but you missed the <b>{per_refer} {coin_name}</b> reward because you haven't joined all required channels."
     ),
     # Wallet & Withdrawals
     "txt_set_wallet_prompt": (
@@ -231,9 +235,13 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "currency_symbol": "₹",
     "coin_to_inr_rate": 1.0,
     "wallet_type": "UPI ID",
+    "welcome_bonus_enabled": True,
+    "welcome_bonus": 5.0,
     "bonus": 10.0,
     "bonus_cooldown_hours": 24.0,
     "ref_bonus": 5.0,
+    "referral_require_referred_fsub": True,
+    "referral_require_referrer_fsub": False,
     "min_withdraw": 50.0,
     "max_withdraw": 5000.0,
     "daily_bonus_enabled": True,

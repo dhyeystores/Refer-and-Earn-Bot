@@ -101,6 +101,7 @@ def render_dynamic_text(
         "coin_name": coin_name,
         "currency_symbol": currency_symbol,
         "wallet_type": escape_html(config.get("wallet_type") or "UPI ID"),
+        "welcome_bonus": format_num(float(config.get("welcome_bonus", 5.0))),
         "bonus": format_num(float(config.get("bonus", 10.0))),
         "bonus_interval": format_num(float(config.get("bonus_cooldown_hours", 24.0))),
         "per_refer": format_num(float(config.get("ref_bonus", 5.0))),
@@ -242,21 +243,24 @@ def _tg_chat_ref(chat_id: str) -> int | str:
     return chat_id
 
 
-async def verify_membership_channels(
-    ctx: BotContext, config: dict[str, Any]
+async def verify_membership_for_user(
+    db: BotDatabase,
+    tg: TelegramClient,
+    user_id: int,
+    config: dict[str, Any],
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """Return (unjoined_entries, admin_error_titles) for configured channels & groups."""
+    """Return (unjoined_entries, admin_error_titles) for any given Telegram user ID."""
     if not config.get("force_sub_enabled", True):
         return [], []
 
     entries = normalize_membership_channels(config.get("membership_channels") or [])
-    if not entries or ctx.db.is_user_admin(ctx.user_id):
+    if not entries or db.is_user_admin(user_id):
         return [], []
 
     unjoined: list[dict[str, str]] = []
     admin_errors: list[str] = []
     for entry in entries:
-        res = await ctx.tg.get_chat_member(_tg_chat_ref(entry["chat_id"]), ctx.user_id)
+        res = await tg.get_chat_member(_tg_chat_ref(entry["chat_id"]), user_id)
         if not res.get("ok"):
             admin_errors.append(entry["title"])
             continue
@@ -267,6 +271,13 @@ async def verify_membership_channels(
         ):
             unjoined.append(entry)
     return unjoined, admin_errors
+
+
+async def verify_membership_channels(
+    ctx: BotContext, config: dict[str, Any]
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Return (unjoined_entries, admin_error_titles) for the current user."""
+    return await verify_membership_for_user(ctx.db, ctx.tg, ctx.user_id, config)
 
 
 async def _resolve_entry_url(
