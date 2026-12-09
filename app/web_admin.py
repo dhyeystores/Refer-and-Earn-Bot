@@ -18,9 +18,9 @@ from app.auth import (
     verify_password,
     verify_session_token,
 )
-from app.config import Settings, get_settings
-from app.db import BotDatabase, get_mongo_database
-from app.handlers.common import escape_html, format_inr, format_num
+from app.config import DEFAULT_COMMAND_TEXTS, DEFAULT_FAQS, Settings, get_settings
+from app.db import BotDatabase, get_mongo_database, utc_now
+from app.handlers.common import escape_html, format_inr, format_num, render_dynamic_text
 from app.telegram import TelegramClient
 
 router = APIRouter()
@@ -34,20 +34,26 @@ EDITABLE_CONFIG_KEYS = {
     "coin_name",
     "currency_symbol",
     "coin_to_inr_rate",
+    "wallet_type",
     "bonus",
     "bonus_cooldown_hours",
     "ref_bonus",
     "min_withdraw",
+    "max_withdraw",
     "daily_bonus_enabled",
     "withdrawals_enabled",
     "video_rewards_enabled",
     "video_delete_seconds",
     "protect_video_content",
     "video_links",
+    "membership_channels",
+    "required_channel",
+    "private_log_channel",
+    "public_log_channel",
+    "do_log_bonus",
     "welcome_message",
     "menu_message",
     "share_text",
-    "required_channel",
     "powered_by_text",
     "powered_by_url",
     "maintenance_mode",
@@ -56,6 +62,8 @@ EDITABLE_CONFIG_KEYS = {
     "notify_owner_withdrawal",
     "notify_owner_errors",
     "error_sticker_id",
+    "texts",
+    "faqs",
 }
 
 
@@ -329,6 +337,8 @@ async def admin_overview(
     return {
         "stats": stats,
         "config": config,
+        "default_texts": DEFAULT_COMMAND_TEXTS,
+        "default_faqs": DEFAULT_FAQS,
         "owner_id": settings.owner_id,
         "admins": admins,
         "webhook": webhook_info,
@@ -366,12 +376,38 @@ async def admin_update_settings(
                 )
             cleaned_links.sort(key=lambda x: x["required"])
             updates["video_links"] = cleaned_links
+        elif key == "membership_channels":
+            if isinstance(val, str):
+                raw_items = [x.strip() for x in val.replace("\n", ",").split(",")]
+            elif isinstance(val, list):
+                raw_items = [str(x).strip() for x in val]
+            else:
+                raise HTTPException(status_code=400, detail="membership_channels must be a list")
+            updates["membership_channels"] = [x for x in raw_items if x]
+            updates["required_channel"] = ""
+        elif key == "texts":
+            if not isinstance(val, dict):
+                raise HTTPException(status_code=400, detail="texts must be an object")
+            updates["texts"] = {str(k): str(v) for k, v in val.items() if k in DEFAULT_COMMAND_TEXTS}
+        elif key == "faqs":
+            if not isinstance(val, list):
+                raise HTTPException(status_code=400, detail="faqs must be a list")
+            cleaned_faqs = []
+            for item in val:
+                if not isinstance(item, dict):
+                    continue
+                q = str(item.get("question") or "").strip()
+                a = str(item.get("answer") or "").strip()
+                if q and a:
+                    cleaned_faqs.append({"question": q, "answer": a})
+            updates["faqs"] = cleaned_faqs
         elif key in {
             "coin_to_inr_rate",
             "bonus",
             "bonus_cooldown_hours",
             "ref_bonus",
             "min_withdraw",
+            "max_withdraw",
         }:
             try:
                 num = float(val)
@@ -388,6 +424,7 @@ async def admin_update_settings(
             "withdrawals_enabled",
             "video_rewards_enabled",
             "protect_video_content",
+            "do_log_bonus",
             "maintenance_mode",
             "notify_owner_new_user",
             "notify_owner_withdrawal",
@@ -533,21 +570,40 @@ async def admin_approve_withdrawal(
         raise HTTPException(status_code=404, detail="Pending withdrawal not found")
 
     config = db.get_bot_config()
-    coin_name = escape_html(config.get("coin_name") or "YEY")
+    coin_name = escape_html(config.get("coin_name") or "PTS")
     currency = escape_html(config.get("currency_symbol") or "₹")
-    rate = float(config.get("coin_to_inr_rate", 0.1))
+    rate = float(config.get("coin_to_inr_rate", 1.0))
     amt = float(req.get("amount", 0.0))
     inr_str = format_inr(amt, rate)
     user_id = int(req["user_id"])
+    db.release_locked_balance(user_id, amt, refund_to_balance=False)
 
-    await tg.send_message(
-        user_id,
-        (
-            f"✅ Your withdrawal of {format_num(amt)} {coin_name} ({currency}{inr_str}) has been approved!\n\n"
-            f"💳 Sent to UPI: <code>{escape_html(req.get('wallet'))}</code>"
-        ),
-        parse_mode="HTML",
+    ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+    db.add_user_history(
+        user_id, f"➖ Withdraw: <u>{format_num(amt)} {coin_name}</u> {ts}"
     )
+
+    user_msg = render_dynamic_text(
+        config,
+        "txt_withdraw_approved_user",
+        amount=format_num(amt),
+        fiat_value=inr_str,
+        wallet=escape_html(req.get("wallet")),
+    )
+    await tg.send_message(user_id, user_msg, parse_mode="HTML")
+
+    public_log = str(config.get("public_log_channel") or "").strip()
+    if public_log:
+        await tg.send_message(
+            public_log,
+            (
+                "📤 <b>New Withdrawal Sent</b>\n\n"
+                f"👤 <b>User:</b> {escape_html(req.get('name'))}\n"
+                f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n\n"
+                "💳 <b>Wallet Address:</b> <u>Hidden</u>"
+            ),
+            parse_mode="HTML",
+        )
     return {"ok": True, "withdrawal": _serialize_doc(req)}
 
 
@@ -559,28 +615,26 @@ async def admin_decline_withdrawal(
     db: BotDatabase = Depends(get_db),
     tg: TelegramClient = Depends(get_tg_client),
 ) -> dict[str, Any]:
-    """Decline a pending withdrawal request and refund the user's coins."""
+    """Decline a pending withdrawal request and refund the user's locked points."""
     req = db.resolve_withdrawal(wid, "declined", settings.owner_id or 0)
     if req is None:
         raise HTTPException(status_code=404, detail="Pending withdrawal not found")
 
     config = db.get_bot_config()
-    coin_name = str(config.get("coin_name") or "YEY")
-    currency = str(config.get("currency_symbol") or "₹")
-    rate = float(config.get("coin_to_inr_rate", 0.1))
+    rate = float(config.get("coin_to_inr_rate", 1.0))
     amt = float(req.get("amount", 0.0))
     inr_str = format_inr(amt, rate)
     user_id = int(req["user_id"])
-    db.add_balance(user_id, amt)
+    db.release_locked_balance(user_id, amt, refund_to_balance=True)
 
-    await tg.send_message(
-        user_id,
-        (
-            f"❌ Your withdrawal of {format_num(amt)} {coin_name} ({currency}{inr_str}) was declined.\n\n"
-            f"💸 {format_num(amt)} {coin_name} Coins have been refunded to your wallet.\n"
-            "If you find any problem you can contact admin using /report."
-        ),
+    user_msg = render_dynamic_text(
+        config,
+        "txt_withdraw_rejected_user",
+        amount=format_num(amt),
+        fiat_value=inr_str,
+        wallet=escape_html(req.get("wallet")),
     )
+    await tg.send_message(user_id, user_msg, parse_mode="HTML")
     return {"ok": True, "withdrawal": _serialize_doc(req)}
 
 

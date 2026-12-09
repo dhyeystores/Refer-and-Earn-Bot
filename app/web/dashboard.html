@@ -49,7 +49,7 @@
     .auth-card p { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
     .layout { display: flex; min-height: 100vh; }
     .sidebar {
-      width: 245px;
+      width: 250px;
       background: var(--surface);
       border-right: 1px solid var(--border);
       padding: 20px 14px;
@@ -81,7 +81,7 @@
     .nav-btn:hover { background: var(--surface-2); color: var(--text); }
     .nav-btn.active { background: var(--primary); color: #fff; }
     .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
-    .main { flex: 1; padding: 28px; max-width: 1240px; width: 100%; margin: 0 auto; }
+    .main { flex: 1; padding: 28px; max-width: 1280px; width: 100%; margin: 0 auto; }
     .topbar {
       display: flex;
       align-items: center;
@@ -93,7 +93,7 @@
     .topbar h1 { margin: 0; font-size: 22px; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
       gap: 14px;
       margin-bottom: 22px;
     }
@@ -104,7 +104,7 @@
       padding: 16px;
     }
     .stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
-    .stat-value { font-size: 26px; font-weight: 700; margin-top: 6px; }
+    .stat-value { font-size: 24px; font-weight: 700; margin-top: 6px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -130,7 +130,7 @@
       font-size: 14px;
       font-family: inherit;
     }
-    textarea { min-height: 92px; resize: vertical; }
+    textarea { min-height: 82px; resize: vertical; }
     .check-row {
       display: flex;
       align-items: center;
@@ -194,6 +194,14 @@
       font-size: 14px;
     }
     .hint { font-size: 12px; color: var(--muted); }
+    .pill-vars { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .pill-vars code {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+    }
     @media (max-width: 820px) {
       .layout { flex-direction: column; }
       .sidebar { width: 100%; flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -207,7 +215,7 @@
   <div id="authView" class="auth-wrap hidden">
     <div class="auth-card">
       <h1 id="authTitle">Admin Panel</h1>
-      <p id="authSubtitle">Sign in to manage bot configuration, users, and payouts.</p>
+      <p id="authSubtitle">Sign in to manage bot configuration, points, texts, and payouts.</p>
 
       <form id="setupForm" class="hidden">
         <div class="field">
@@ -244,13 +252,14 @@
     <aside class="sidebar">
       <div class="brand">
         <h2 id="sidebarBotName">Refer & Earn Bot</h2>
-        <small>Dynamic Admin Console</small>
+        <small>Monetary & Dynamic Console</small>
       </div>
       <button class="nav-btn active" data-tab="overview">📊 Overview</button>
       <button class="nav-btn" data-tab="settings">⚙️ Bot Settings</button>
-      <button class="nav-btn" data-tab="videos">🎬 Video Rewards</button>
+      <button class="nav-btn" data-tab="texts">📝 Command Texts & FAQs</button>
       <button class="nav-btn" data-tab="withdrawals">💳 Withdrawals</button>
-      <button class="nav-btn" data-tab="users">👥 Users & Admins</button>
+      <button class="nav-btn" data-tab="users">👥 Users & Points</button>
+      <button class="nav-btn" data-tab="videos">🎬 Video Rewards</button>
       <button class="nav-btn" data-tab="broadcast">📢 Broadcast & Auth</button>
       <div class="sidebar-foot">
         <button class="btn btn-ghost btn-sm" style="width:100%" onclick="logout()">Sign Out</button>
@@ -280,46 +289,53 @@
       <section id="tab-settings" class="tab-panel hidden">
         <form id="settingsForm">
           <div class="card">
-            <h3>Branding & Currency</h3>
+            <h3>Branding, Points & Monetary Currency</h3>
             <div class="form-grid">
               <div class="field"><label>Bot Display Name</label><input type="text" name="bot_name" /></div>
               <div class="field"><label>Bot Username (without @)</label><input type="text" name="bot_username" /></div>
-              <div class="field"><label>Coin Name (e.g. YEY)</label><input type="text" name="coin_name" /></div>
-              <div class="field"><label>Currency Symbol (e.g. ₹ or $)</label><input type="text" name="currency_symbol" /></div>
-              <div class="field"><label>1 Coin = Fiat Rate</label><input type="number" step="0.001" name="coin_to_inr_rate" /></div>
+              <div class="field"><label>Points / Coin Label (e.g. PTS, INR, USD)</label><input type="text" name="coin_name" /></div>
+              <div class="field"><label>Fiat Symbol (e.g. ₹ or $)</label><input type="text" name="currency_symbol" /></div>
+              <div class="field"><label>1 Point = Fiat Value</label><input type="number" step="0.001" name="coin_to_inr_rate" /></div>
+              <div class="field"><label>Wallet Type Label (e.g. UPI ID, USDT TRC20)</label><input type="text" name="wallet_type" /></div>
               <div class="field"><label>Powered By Label</label><input type="text" name="powered_by_text" /></div>
               <div class="field"><label>Powered By URL</label><input type="text" name="powered_by_url" /></div>
             </div>
           </div>
 
           <div class="card">
-            <h3>Rewards, Cooldowns & Withdrawals</h3>
+            <h3>Rewards, Cooldowns & Withdrawal Limits</h3>
             <div class="form-grid">
-              <div class="field"><label>Daily Bonus Amount</label><input type="number" step="0.1" name="bonus" /></div>
-              <div class="field"><label>Bonus Cooldown (Hours)</label><input type="number" step="0.5" name="bonus_cooldown_hours" /></div>
-              <div class="field"><label>Referral Bonus</label><input type="number" step="0.1" name="ref_bonus" /></div>
-              <div class="field"><label>Minimum Withdrawal</label><input type="number" step="0.1" name="min_withdraw" /></div>
+              <div class="field"><label>Bonus Amount (Points)</label><input type="number" step="0.1" name="bonus" /></div>
+              <div class="field"><label>Bonus Interval (Hours)</label><input type="number" step="0.5" name="bonus_cooldown_hours" /></div>
+              <div class="field"><label>Per Referral Reward (Points)</label><input type="number" step="0.1" name="ref_bonus" /></div>
+              <div class="field"><label>Minimum Withdrawal (Points)</label><input type="number" step="0.1" name="min_withdraw" /></div>
+              <div class="field"><label>Maximum Withdrawal (Points)</label><input type="number" step="0.1" name="max_withdraw" /></div>
             </div>
             <div class="form-grid">
-              <label class="check-row"><input type="checkbox" name="daily_bonus_enabled" /> Enable Daily Bonus (/bonus)</label>
+              <label class="check-row"><input type="checkbox" name="daily_bonus_enabled" /> Enable Bonus (/bonus)</label>
               <label class="check-row"><input type="checkbox" name="withdrawals_enabled" /> Enable Withdrawals (/withdraw)</label>
             </div>
           </div>
 
           <div class="card">
-            <h3>Messages, Force-Join & Maintenance</h3>
+            <h3>Channels, Logging & Operations</h3>
             <div class="field">
-              <label>Welcome Message (HTML supported; placeholders: <code>{bot_name}</code>, <code>{first_name}</code>, <code>{coin_name}</code>)</label>
-              <textarea name="welcome_message"></textarea>
+              <label>Mandatory Join Channels (comma or newline separated, e.g. <code>@channel1, @channel2</code>; empty = disabled)</label>
+              <textarea id="membershipChannelsInput" placeholder="@channel1, @channel2"></textarea>
             </div>
             <div class="form-grid">
-              <div class="field"><label>/menu Prompt Text</label><input type="text" name="menu_message" /></div>
+              <div class="field"><label>Private Log Channel (for payouts & support; empty = Owner DM)</label><input type="text" name="private_log_channel" placeholder="-1001234567890 or @channel" /></div>
+              <div class="field"><label>Public Log Channel (for approved payout announcements)</label><input type="text" name="public_log_channel" placeholder="@payouts_channel" /></div>
               <div class="field"><label>Referral Share Text</label><input type="text" name="share_text" /></div>
-              <div class="field"><label>Required Force-Join Channel (e.g. @mychannel or empty)</label><input type="text" name="required_channel" /></div>
               <div class="field"><label>Error Sticker File ID</label><input type="text" name="error_sticker_id" /></div>
+            </div>
+            <div class="field">
+              <label>Welcome Message (HTML supported; shown on /start)</label>
+              <textarea name="welcome_message"></textarea>
             </div>
             <div class="field"><label>Maintenance Mode Message</label><input type="text" name="maintenance_message" /></div>
             <div class="form-grid">
+              <label class="check-row"><input type="checkbox" name="do_log_bonus" /> Log Bonus Claims to Public Channel</label>
               <label class="check-row"><input type="checkbox" name="maintenance_mode" /> Maintenance Mode (block non-admins)</label>
               <label class="check-row"><input type="checkbox" name="notify_owner_new_user" /> Notify Owner on New User</label>
               <label class="check-row"><input type="checkbox" name="notify_owner_withdrawal" /> Notify Owner on Withdrawal</label>
@@ -331,10 +347,93 @@
         </form>
       </section>
 
+      <!-- COMMAND TEXTS & FAQS TAB -->
+      <section id="tab-texts" class="tab-panel hidden">
+        <div class="card">
+          <div class="topbar" style="margin-bottom:10px">
+            <h3 style="margin:0">Dynamic Command Texts & Menu Buttons</h3>
+            <div class="row">
+              <button class="btn btn-ghost btn-sm" type="button" onclick="resetDefaultTexts()">↺ Reset Defaults</button>
+              <button class="btn btn-sm" type="button" onclick="saveTextsAndFaqs()">💾 Save Texts & FAQs</button>
+            </div>
+          </div>
+          <p class="hint">HTML formatting (<code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;code&gt;</code>, <code>&lt;a href="..."&gt;</code>) is supported. Available variables:</p>
+          <div class="pill-vars">
+            <code>{bot_name}</code><code>{bot_username}</code><code>{first_name}</code><code>{full_name}</code>
+            <code>{user_id}</code><code>{coin_name}</code><code>{currency_symbol}</code><code>{fiat_value}</code>
+            <code>{balance}</code><code>{locked_balance}</code><code>{referral_count}</code><code>{referral_earned}</code>
+            <code>{per_refer}</code><code>{bonus}</code><code>{bonus_interval}</code><code>{min_withdraw}</code>
+            <code>{max_withdraw}</code><code>{wallet}</code><code>{wallet_type}</code><code>{amount}</code>
+            <code>{wid}</code><code>{ref_link}</code><code>{total_users}</code><code>{total_withdrawn}</code>
+            <code>{total_referrals}</code>
+          </div>
+          <div id="textsContainer"></div>
+        </div>
+
+        <div class="card">
+          <div class="topbar" style="margin-bottom:12px">
+            <h3 style="margin:0">Interactive FAQs (/FAQs)</h3>
+            <button class="btn btn-sm" type="button" onclick="addFaqItem()">➕ Add FAQ</button>
+          </div>
+          <div id="faqsContainer"></div>
+          <div style="margin-top:14px">
+            <button class="btn" type="button" onclick="saveTextsAndFaqs()">💾 Save Texts & FAQs</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- WITHDRAWALS TAB -->
+      <section id="tab-withdrawals" class="tab-panel hidden">
+        <div class="card">
+          <div class="topbar" style="margin-bottom:12px">
+            <h3 style="margin:0">Withdrawal Requests</h3>
+            <div class="row">
+              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('pending')">Pending</button>
+              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('approved')">Approved</button>
+              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('declined')">Declined</button>
+              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('all')">All</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ID</th><th>User</th><th>Wallet</th><th>Points / Amount</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="withdrawalsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- USERS & POINTS TAB -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="card">
+          <div class="row" style="margin-bottom:14px">
+            <input type="text" id="userSearch" placeholder="Search by Telegram ID, name, @username, or wallet..." style="max-width:360px" />
+            <select id="userFilter" style="max-width:180px">
+              <option value="all">All Users</option>
+              <option value="admins">Admins</option>
+              <option value="banned">Banned</option>
+              <option value="with_wallet">Has Wallet</option>
+            </select>
+            <button class="btn btn-sm" onclick="loadUsers()">Search</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Telegram ID</th><th>User</th><th>Points (Available / Locked)</th><th>Referrals & Earned</th><th>Wallet</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="usersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- VIDEO REWARDS TAB -->
       <section id="tab-videos" class="tab-panel hidden">
         <div class="card">
-          <h3>Video Reward Behavior</h3>
+          <h3>Optional Video Rewards (/getvideo)</h3>
+          <p class="hint">Disabled by default for monetary mode. Enable only if you also want referral-gated video links.</p>
           <div class="form-grid">
             <div class="field"><label>Auto-Delete Delay (seconds, 0 = disabled, max 6s recommended on Vercel)</label><input type="number" id="videoDeleteSeconds" min="0" /></div>
           </div>
@@ -355,58 +454,11 @@
         </div>
       </section>
 
-      <!-- WITHDRAWALS TAB -->
-      <section id="tab-withdrawals" class="tab-panel hidden">
-        <div class="card">
-          <div class="topbar" style="margin-bottom:12px">
-            <h3 style="margin:0">Withdrawal Requests</h3>
-            <div class="row">
-              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('pending')">Pending</button>
-              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('approved')">Approved</button>
-              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('declined')">Declined</button>
-              <button class="btn btn-sm btn-ghost" onclick="loadWithdrawals('all')">All</button>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>ID</th><th>User</th><th>UPI Wallet</th><th>Amount</th><th>Status</th><th>Created</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="withdrawalsBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- USERS TAB -->
-      <section id="tab-users" class="tab-panel hidden">
-        <div class="card">
-          <div class="row" style="margin-bottom:14px">
-            <input type="text" id="userSearch" placeholder="Search by Telegram ID, name, @username, or UPI..." style="max-width:360px" />
-            <select id="userFilter" style="max-width:180px">
-              <option value="all">All Users</option>
-              <option value="admins">Admins</option>
-              <option value="banned">Banned</option>
-              <option value="with_wallet">Has Wallet</option>
-            </select>
-            <button class="btn btn-sm" onclick="loadUsers()">Search</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Telegram ID</th><th>User</th><th>Balance</th><th>Refs</th><th>UPI Wallet</th><th>Status</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="usersBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
       <!-- BROADCAST & SECURITY TAB -->
       <section id="tab-broadcast" class="tab-panel hidden">
         <div class="card">
           <h3>📢 Broadcast Announcement</h3>
-          <p class="hint">Sends a plain text message to all registered users in MongoDB.</p>
+          <p class="hint">Sends a message to all registered users in MongoDB.</p>
           <div class="field">
             <textarea id="broadcastText" placeholder="Write your announcement message..."></textarea>
           </div>
@@ -429,14 +481,65 @@
 
   <script>
     let currentConfig = {};
+    let defaultTexts = {};
+    let defaultFaqs = [];
+    let textsState = {};
+    let faqsState = [];
     let currentWithdrawalFilter = "pending";
     let videoLinksState = [];
+    let usersCache = {};
+
+    const TEXT_LABELS = {
+      btn_profile: "Menu Button: Profile",
+      btn_bonus: "Menu Button: Bonus",
+      btn_referral: "Menu Button: Referral",
+      btn_withdraw: "Menu Button: Withdraw",
+      btn_support: "Menu Button: Support",
+      btn_statistics: "Menu Button: Statistics",
+      btn_admin_panel: "Menu Button: Admin Panel",
+      txt_start_join_channels: "/start Mandatory Join Channels Prompt",
+      txt_menu_welcome: "/homeMenu Welcome Text",
+      txt_help: "/help Command Text",
+      txt_profile: "/profile & /balance Command Text",
+      txt_history: "/checkHistory Command Text",
+      txt_history_empty: "Empty Transaction History Text",
+      txt_bonus_claimed: "/bonus Claimed Success Text",
+      txt_bonus_cooldown: "/bonus Cooldown Active Text",
+      txt_bonus_disabled: "/bonus Disabled Text",
+      txt_referral: "/referral & /menu Command Text",
+      txt_referral_list: "/checkReferralList Command Text",
+      txt_referral_list_empty: "Empty Referral List Text",
+      txt_referral_self: "Self-Referral Warning Text",
+      txt_referral_already: "Already Referred Warning Text",
+      txt_referral_pending_join: "Referrer Alert: Pending Channel Join",
+      txt_referral_earned: "Referrer Alert: Earned Reward",
+      txt_set_wallet_prompt: "/setwallet Prompt Text",
+      txt_set_wallet_saved: "/setwallet Saved Confirmation",
+      txt_withdraw_disabled: "/withdraw Disabled Text",
+      txt_withdraw_no_balance: "/withdraw Zero Balance Error",
+      txt_withdraw_no_wallet: "/withdraw No Wallet Set Error",
+      txt_withdraw_amount_prompt: "/withdraw Amount Input Prompt",
+      txt_withdraw_invalid_amount: "/withdraw Invalid Number Error",
+      txt_withdraw_insufficient: "/withdraw Insufficient Balance Error",
+      txt_withdraw_below_min: "/withdraw Below Minimum Error",
+      txt_withdraw_above_max: "/withdraw Above Maximum Error",
+      txt_withdraw_confirm: "/withdraw Confirmation Card",
+      txt_withdraw_submitted: "/confirmWithdraw Submitted Text",
+      txt_withdraw_cancelled: "/cancelWithdraw Cancelled Text",
+      txt_withdraw_approved_user: "User Notification: Withdrawal Approved",
+      txt_withdraw_rejected_user: "User Notification: Withdrawal Rejected",
+      txt_support_prompt: "/support & /report Prompt Text",
+      txt_support_sent: "/support Message Sent Confirmation",
+      txt_statistics: "/statistics Public Stats Text",
+      txt_banned: "Banned User Block Message",
+      txt_cancelled: "/cancel Confirmation Text",
+    };
 
     function showToast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.remove("hidden");
-      setTimeout(() => el.classList.add("hidden"), 3200);
+      setTimeout(() => el.classList.add("hidden"), 3400);
     }
 
     async function api(path, opts = {}) {
@@ -534,9 +637,12 @@
       try {
         const data = await api("/api/admin/overview");
         currentConfig = data.config;
+        defaultTexts = data.default_texts || {};
+        defaultFaqs = data.default_faqs || [];
         document.getElementById("sidebarBotName").textContent = currentConfig.bot_name || "Refer & Earn Bot";
         renderOverview(data.stats, data.webhook, data.bot, data.token_hint);
         populateSettingsForm(currentConfig);
+        renderTextsAndFaqs(currentConfig);
         renderVideoConfig(currentConfig);
       } catch (err) {
         showToast("Failed to load overview: " + err.message);
@@ -544,13 +650,14 @@
     }
 
     function renderOverview(s, wh, bot, tokenHint) {
-      const coin = esc(currentConfig.coin_name || "YEY");
+      const coin = esc(currentConfig.coin_name || "PTS");
       const cards = [
         ["Total Users", s.total_users],
         ["Total Referrals", s.total_referrals],
+        ["Available Points Total", `${s.total_coins_in_wallets} ${coin}`],
+        ["Locked Points", `${s.total_locked_coins ?? 0} ${coin}`],
         ["Pending Payouts", `${s.pending_withdrawals_count} (${s.pending_withdrawals_amount} ${coin})`],
         ["Approved Payouts", `${s.approved_withdrawals_count} (${s.approved_withdrawals_amount} ${coin})`],
-        ["Wallet Coins Total", `${s.total_coins_in_wallets} ${coin}`],
         ["Total Bot Requests", s.total_requests],
         ["Admins / Banned", `${s.admin_users} / ${s.banned_users}`],
       ];
@@ -589,6 +696,7 @@
           el.value = cfg[el.name] ?? "";
         }
       });
+      document.getElementById("membershipChannelsInput").value = (cfg.membership_channels || []).join(", ");
     }
 
     document.getElementById("settingsForm").addEventListener("submit", async (e) => {
@@ -601,6 +709,7 @@
         else if (el.type === "number") payload[el.name] = Number(el.value);
         else payload[el.name] = el.value;
       });
+      payload.membership_channels = document.getElementById("membershipChannelsInput").value;
       try {
         const res = await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(payload) });
         currentConfig = res.config;
@@ -610,6 +719,87 @@
         showToast("Error: " + err.message);
       }
     });
+
+    function renderTextsAndFaqs(cfg) {
+      textsState = { ...defaultTexts, ...(cfg.texts || {}) };
+      faqsState = (cfg.faqs || defaultFaqs).map(f => ({
+        question: f.question || "",
+        answer: f.answer || "",
+      }));
+      renderTextsFields();
+      renderFaqsFields();
+    }
+
+    function renderTextsFields() {
+      const keys = Object.keys(defaultTexts);
+      const wrap = document.getElementById("textsContainer");
+      wrap.innerHTML = keys.map(k => {
+        const label = TEXT_LABELS[k] || k;
+        const val = textsState[k] ?? "";
+        const isButton = k.startsWith("btn_");
+        return `
+          <div class="field" style="padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:8px">
+            <label>${esc(label)} <small class="hint">(<code>${esc(k)}</code>)</small></label>
+            ${isButton
+              ? `<input type="text" value="${esc(val)}" onchange="textsState['${esc(k)}']=this.value" />`
+              : `<textarea onchange="textsState['${esc(k)}']=this.value">${esc(val)}</textarea>`
+            }
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderFaqsFields() {
+      const wrap = document.getElementById("faqsContainer");
+      if (!faqsState.length) {
+        wrap.innerHTML = `<p class="hint">No FAQs configured. Click "Add FAQ" to create one.</p>`;
+        return;
+      }
+      wrap.innerHTML = faqsState.map((faq, idx) => `
+        <div style="padding:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;margin-bottom:10px">
+          <div class="field">
+            <label>Question #${idx + 1}</label>
+            <input type="text" value="${esc(faq.question)}" onchange="faqsState[${idx}].question=this.value" />
+          </div>
+          <div class="field">
+            <label>Answer (HTML supported)</label>
+            <textarea onchange="faqsState[${idx}].answer=this.value">${esc(faq.answer)}</textarea>
+          </div>
+          <button class="btn btn-danger btn-sm" type="button" onclick="removeFaqItem(${idx})">🗑 Remove FAQ</button>
+        </div>
+      `).join("");
+    }
+
+    function addFaqItem() {
+      faqsState.push({ question: "", answer: "" });
+      renderFaqsFields();
+    }
+
+    function removeFaqItem(idx) {
+      faqsState.splice(idx, 1);
+      renderFaqsFields();
+    }
+
+    function resetDefaultTexts() {
+      if (!confirm("Reset all command texts and button labels to defaults?")) return;
+      textsState = { ...defaultTexts };
+      renderTextsFields();
+      showToast("Defaults restored in editor — click Save Texts & FAQs to apply.");
+    }
+
+    async function saveTextsAndFaqs() {
+      try {
+        const res = await api("/api/admin/settings", {
+          method: "PUT",
+          body: JSON.stringify({ texts: textsState, faqs: faqsState }),
+        });
+        currentConfig = res.config;
+        renderTextsAndFaqs(currentConfig);
+        showToast("All command texts & FAQs saved!");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
 
     function renderVideoConfig(cfg) {
       document.getElementById("videoDeleteSeconds").value = cfg.video_delete_seconds ?? 5;
@@ -673,7 +863,7 @@
       currentWithdrawalFilter = status;
       try {
         const data = await api(`/api/admin/withdrawals?status=${encodeURIComponent(status)}`);
-        const coin = esc(currentConfig.coin_name || "YEY");
+        const coin = esc(currentConfig.coin_name || "PTS");
         const tbody = document.getElementById("withdrawalsBody");
         if (!data.withdrawals.length) {
           tbody.innerHTML = `<tr><td colspan="7" class="hint">No ${esc(status)} withdrawals found.</td></tr>`;
@@ -683,7 +873,7 @@
           const badge = w.status === "approved" ? "badge-ok" : w.status === "declined" ? "badge-err" : "badge-warn";
           const actions = w.status === "pending"
             ? `<button class="btn btn-success btn-sm" onclick="resolveWithdrawal('${esc(w.wid)}','approve')">Approve</button>
-               <button class="btn btn-danger btn-sm" onclick="resolveWithdrawal('${esc(w.wid)}','decline')">Decline</button>`
+               <button class="btn btn-danger btn-sm" onclick="resolveWithdrawal('${esc(w.wid)}','decline')">Reject</button>`
             : "-";
           return `
             <tr>
@@ -718,28 +908,34 @@
       const filter = document.getElementById("userFilter").value;
       try {
         const data = await api(`/api/admin/users?search=${encodeURIComponent(search)}&filter=${encodeURIComponent(filter)}`);
-        const coin = esc(currentConfig.coin_name || "YEY");
+        const coin = esc(currentConfig.coin_name || "PTS");
         const tbody = document.getElementById("usersBody");
+        usersCache = {};
         if (!data.users.length) {
           tbody.innerHTML = `<tr><td colspan="7" class="hint">No matching users.</td></tr>`;
           return;
         }
         tbody.innerHTML = data.users.map(u => {
+          usersCache[u.telegram_id] = u;
           const statusBadges = [
             u.is_admin ? '<span class="badge badge-ok">Admin</span>' : "",
             u.is_banned ? '<span class="badge badge-err">Banned</span>' : '<span class="badge">Active</span>',
           ].filter(Boolean).join(" ");
+          const bal = u.balance ?? 0;
+          const locked = u.locked_balance ?? 0;
+          const refEarned = u.referral_earned ?? 0;
           return `
             <tr>
               <td><code>${esc(u.telegram_id)}</code></td>
-              <td>${esc(u.first_name)}<br><small class="hint">${u.username ? "@" + esc(u.username) : "no username"}</small></td>
-              <td><b>${esc(u.balance ?? 0)} ${coin}</b></td>
-              <td>${esc(u.referral_count ?? 0)}</td>
+              <td>${esc(u.first_name)} ${esc(u.last_name || "")}<br><small class="hint">${u.username ? "@" + esc(u.username) : "no username"}</small></td>
+              <td><b>${esc(bal)} ${coin}</b><br><small class="hint">Locked: ${esc(locked)} ${coin}</small></td>
+              <td><b>${esc(u.referral_count ?? 0)}</b><br><small class="hint">Earned: ${esc(refEarned)} ${coin}</small></td>
               <td><code>${esc(u.wallet || "not set")}</code></td>
               <td>${statusBadges}</td>
               <td>
                 <div class="row">
-                  <button class="btn btn-sm btn-ghost" onclick="promptBalance(${u.telegram_id})">± Bal</button>
+                  <button class="btn btn-sm btn-ghost" onclick="promptBalance(${u.telegram_id})">± Points</button>
+                  <button class="btn btn-sm btn-ghost" onclick="showUserHistory(${u.telegram_id})">History</button>
                   <button class="btn btn-sm btn-ghost" onclick="promptDM(${u.telegram_id})">DM</button>
                   <button class="btn btn-sm ${u.is_banned ? 'btn-success' : 'btn-danger'}" onclick="toggleBan(${u.telegram_id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>
                   <button class="btn btn-sm btn-warning" onclick="toggleAdmin(${u.telegram_id}, ${!u.is_admin})">${u.is_admin ? "Demote" : "Admin"}</button>
@@ -753,18 +949,32 @@
       }
     }
 
+    function showUserHistory(uid) {
+      const u = usersCache[uid];
+      const hist = (u && u.history) || [];
+      if (!hist.length) {
+        alert(`User ${uid} has no transaction history yet.`);
+        return;
+      }
+      const clean = hist.map((line, i) => `${i + 1}. ${line.replace(/<[^>]+>/g, "")}`).join("\n");
+      alert(`Recent History for ${uid}:\n\n${clean}`);
+    }
+
     async function promptBalance(uid) {
-      const raw = prompt(`Add/subtract balance for user ${uid} (e.g. 50 or -10):`);
+      const raw = prompt(`Add/subtract points for user ${uid} (e.g. 50 or -10; prefix '=' to set exact amount like =100):`);
       if (raw === null || raw.trim() === "") return;
-      const amount = Number(raw);
+      const trimmed = raw.trim();
+      const mode = trimmed.startsWith("=") ? "set" : "add";
+      const amount = Number(mode === "set" ? trimmed.slice(1) : trimmed);
       if (Number.isNaN(amount)) return showToast("Invalid number");
       try {
         await api(`/api/admin/users/${uid}/balance`, {
           method: "POST",
-          body: JSON.stringify({ mode: "add", amount, notify: true }),
+          body: JSON.stringify({ mode, amount, notify: true }),
         });
-        showToast("Balance updated!");
+        showToast("Points updated!");
         await loadUsers();
+        await loadAll();
       } catch (err) {
         showToast("Error: " + err.message);
       }

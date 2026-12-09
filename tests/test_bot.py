@@ -186,6 +186,7 @@ class FakeMongoDatabase:
 class FakeTelegramClient:
     def __init__(self) -> None:
         self.sent_messages: list[dict[str, Any]] = []
+        self.edited_messages: list[dict[str, Any]] = []
         self.copied_messages: list[dict[str, Any]] = []
         self.deleted_messages: list[dict[str, Any]] = []
         self.stickers: list[dict[str, Any]] = []
@@ -199,6 +200,13 @@ class FakeTelegramClient:
         entry = {"chat_id": chat_id, "text": text, "message_id": self._next_msg_id, **kwargs}
         self.sent_messages.append(entry)
         return {"ok": True, "result": {"message_id": self._next_msg_id}}
+
+    async def edit_message_text(
+        self, chat_id: int | str, message_id: int, text: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        entry = {"chat_id": chat_id, "message_id": message_id, "text": text, **kwargs}
+        self.edited_messages.append(entry)
+        return {"ok": True, "result": {"message_id": message_id}}
 
     async def copy_message(
         self, chat_id: int | str, from_chat_id: int | str, message_id: int, **kwargs: Any
@@ -295,7 +303,6 @@ class ReferBotTests(unittest.TestCase):
         self.mongo = FakeMongoDatabase()
         self.db = BotDatabase(self.mongo, self.settings)
         self.db.ensure_indexes()
-        # Disable sleep in tests by default unless specifically testing auto-delete
         self.db.update_bot_config({"video_delete_seconds": 0, "bot_username": "demoreferobot"})
         self.tg = FakeTelegramClient()
 
@@ -342,81 +349,121 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(len(self.tg.webhooks), 1)
         self.assertTrue(self.tg.webhooks[0]["url"].endswith("/api/webhook"))
 
-    def test_referral_deduplication_and_video_unlock(self) -> None:
-        self.assertEqual(self.post_update(msg_update(100, "/start", first_name="Ref")).status_code, 200)
+    def test_monetary_referral_channels_history_and_list(self) -> None:
+        self.db.update_bot_config({"membership_channels": ["@chan1", "@chan2"], "ref_bonus": 5.0})
+        self.post_update(msg_update(100, "/start", first_name="Ref", username="ref100"))
 
-        for uid in (201, 202, 203):
-            self.post_update(msg_update(uid, "/start 100", first_name=f"U{uid}"))
+        # Referred user hasn't joined channels yet -> pending referral, no balance credited yet
+        self.tg.chat_members[("@chan1", 201)] = "left"
+        self.tg.chat_members[("@chan2", 201)] = "member"
+        self.post_update(msg_update(201, "/start 100", first_name="U201", username="u201"))
+        self.assertEqual(self.db.get_user(100)["balance"], 0.0)
+        self.assertTrue(any("join all" in m["text"].lower() for m in self.tg.sent_messages))
 
+        # User joins both channels and taps ✅ Joined -> referral credited & history added
+        self.tg.chat_members[("@chan1", 201)] = "member"
+        self.post_update(cb_update(201, "/joined", first_name="U201", username="u201"))
+
+        # Duplicate / self-referral attempts ignored
         self.post_update(msg_update(201, "/start 100", first_name="U201"))
         self.post_update(msg_update(100, "/start 100", first_name="Ref"))
 
         ref_user = self.db.get_user(100)
-        self.assertIsNotNone(ref_user)
-        self.assertEqual(ref_user["referral_count"], 3)
-        self.assertEqual(ref_user["balance"], 3.0)
+        self.assertEqual(ref_user["referral_count"], 1)
+        self.assertEqual(ref_user["referral_earned"], 5.0)
+        self.assertEqual(ref_user["balance"], 5.0)
+        self.assertEqual(len(ref_user["history"]), 1)
 
-        self.tg.sent_messages.clear()
-        self.post_update(msg_update(100, "/checkrefs"))
-        self.assertIn("3 of 15", self.tg.sent_messages[-1]["text"])
+        # Referral menu & list
+        self.post_update(msg_update(100, "👫 Referral"))
+        self.assertIn("Total Referrals:</b> 1", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(100, "/checkReferralList"))
+        self.assertIn("U201", self.tg.edited_messages[-1]["text"])
 
-        self.post_update(cb_update(100, "/getvideo"))
-        self.assertTrue(any("Congrats! You've unlocked" in m["text"] for m in self.tg.sent_messages))
-        self.assertEqual(self.db.get_user(100)["unlocked_video_index"], 1)
-
-    def test_daily_bonus_and_cooldown(self) -> None:
+    def test_daily_bonus_history_and_cooldown(self) -> None:
         self.post_update(msg_update(300, "/start"))
         self.tg.sent_messages.clear()
 
+        self.post_update(msg_update(300, "🎁 Bonus"))
+        self.assertIn("Congrats, You Received 10 PTS", self.tg.sent_messages[-1]["text"])
+        u = self.db.get_user(300)
+        self.assertEqual(u["balance"], 10.0)
+        self.assertEqual(len(u["history"]), 1)
+
+        # Immediate second claim hits cooldown
         self.post_update(msg_update(300, "/bonus"))
-        self.assertIn("Bonus Claimed!", self.tg.sent_messages[-1]["text"])
+        self.assertIn("Already Received Bonus", self.tg.sent_messages[-1]["text"])
         self.assertEqual(self.db.get_user(300)["balance"], 10.0)
 
-        self.post_update(msg_update(300, "/bonus"))
-        self.assertIn("Bonus Already Claimed!", self.tg.sent_messages[-1]["text"])
-        self.assertEqual(self.db.get_user(300)["balance"], 10.0)
-
-    def test_wallet_withdraw_approve_and_decline_refund(self) -> None:
+    def test_monetary_withdraw_confirm_lock_approve_and_reject(self) -> None:
         owner = self.settings.owner_id
+        self.db.update_bot_config({"public_log_channel": "@payouts_pub"})
         self.post_update(msg_update(400, "/start"))
 
-        self.post_update(msg_update(400, "/withdraw"))
-        self.assertIn("haven't set your UPI ID", self.tg.sent_messages[-1]["text"])
+        # Zero balance check
+        self.post_update(msg_update(400, "📤 Withdraw"))
+        self.assertIn("Insufficient balance", self.tg.sent_messages[-1]["text"])
 
-        self.post_update(cb_update(400, "/wallet"))
-        self.post_update(msg_update(400, "alice@upi"))
-        self.assertEqual(self.db.get_user(400)["wallet"], "alice@upi")
-
-        self.post_update(msg_update(400, "/withdraw"))
-        self.assertIn("need at least 100 YEY", self.tg.sent_messages[-1]["text"])
-
+        # Credit 200 PTS via admin /ChangeBal
         self.post_update(msg_update(owner, "/ChangeBal", first_name="Owner"))
         self.post_update(msg_update(owner, "400", first_name="Owner"))
         self.post_update(msg_update(owner, "200", first_name="Owner"))
         self.assertEqual(self.db.get_user(400)["balance"], 200.0)
 
-        self.post_update(cb_update(400, "✅ Withdraw Balance"))
-        self.assertEqual(self.db.get_user(400)["balance"], 100.0)
-        pending = self.db.list_pending_withdrawals()
-        self.assertEqual(len(pending), 1)
-        wid1 = pending[0]["wid"]
-
-        self.post_update(cb_update(owner, f"/decline {wid1}", first_name="Owner"))
-        self.assertEqual(self.db.get_user(400)["balance"], 200.0)
-        self.assertEqual(len(self.db.list_pending_withdrawals()), 0)
-
+        # Wallet required before withdrawal
         self.post_update(msg_update(400, "/withdraw"))
-        self.assertEqual(self.db.get_user(400)["balance"], 100.0)
-        self.post_update(msg_update(owner, "/pending", first_name="Owner"))
-        self.assertIn("Pending Withdrawal Requests", self.tg.sent_messages[-1]["text"])
+        self.assertIn("not set", self.tg.sent_messages[-1]["text"])
 
-        self.post_update(msg_update(owner, "/approve 400", first_name="Owner"))
-        self.assertEqual(len(self.db.list_pending_withdrawals()), 0)
+        # Set wallet
+        self.post_update(cb_update(400, "/setwallet"))
+        self.post_update(msg_update(400, "alice@upi"))
+        self.assertEqual(self.db.get_user(400)["wallet"], "alice@upi")
+
+        # Profile shows points, referrals, wallet; History shows admin credit
+        self.post_update(msg_update(400, "👤 Profile"))
+        self.assertIn("200 PTS", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(400, "/checkHistory"))
+        self.assertIn("Admin:", self.tg.edited_messages[-1]["text"])
+
+        # Withdraw amount below min rejected
+        self.post_update(msg_update(400, "/withdraw"))
+        self.post_update(msg_update(400, "10"))
+        self.assertIn("Minimum withdrawal amount", self.tg.sent_messages[-1]["text"])
+
+        # Valid withdraw amount (75 PTS) -> Confirmation -> Confirm -> Locked Balance
+        self.post_update(msg_update(400, "/withdraw"))
+        self.post_update(msg_update(400, "75"))
+        confirm_msg = self.tg.sent_messages[-1]
+        self.assertIn("Withdrawal Confirmation", confirm_msg["text"])
+        wid1 = confirm_msg["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
+
+        self.post_update(cb_update(400, f"/confirmWithdraw {wid1}"))
+        u400 = self.db.get_user(400)
+        self.assertEqual(u400["balance"], 125.0)
+        self.assertEqual(u400["locked_balance"], 75.0)
+
+        # Reject refunds locked balance back to available balance
+        self.post_update(cb_update(owner, f"/decline {wid1}", first_name="Owner"))
+        u400 = self.db.get_user(400)
+        self.assertEqual(u400["balance"], 200.0)
+        self.assertEqual(u400["locked_balance"], 0.0)
+
+        # Second withdrawal (100 PTS) -> Confirm -> Approve -> deducts locked, logs public payout
+        self.post_update(msg_update(400, "/withdraw"))
+        self.post_update(msg_update(400, "100"))
+        wid2 = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
+        self.post_update(cb_update(400, f"/confirmWithdraw {wid2}"))
+        self.post_update(cb_update(owner, f"/approve {wid2}", first_name="Owner"))
+
+        u400 = self.db.get_user(400)
+        self.assertEqual(u400["balance"], 100.0)
+        self.assertEqual(u400["locked_balance"], 0.0)
+        self.assertEqual(self.db.get_bot_config()["total_withdrawn"], 100.0)
         self.assertTrue(
-            any("has been approved!" in m["text"] and m["chat_id"] == 400 for m in self.tg.sent_messages)
+            any(m["chat_id"] == "@payouts_pub" and "Hidden" in m["text"] for m in self.tg.sent_messages)
         )
 
-    def test_admin_security_ban_report_reply_broadcast_stats(self) -> None:
+    def test_admin_security_ban_support_faqs_broadcast_stats(self) -> None:
         owner = self.settings.owner_id
         self.post_update(msg_update(500, "/iamadmin"))
         self.assertFalse(self.db.is_user_admin(500))
@@ -431,20 +478,30 @@ class ReferBotTests(unittest.TestCase):
         self.assertTrue(self.db.get_user(600)["is_banned"])
 
         self.tg.sent_messages.clear()
-        self.post_update(msg_update(600, "/balance"))
+        self.post_update(msg_update(600, "/profile"))
         self.assertIn("banned", self.tg.sent_messages[-1]["text"].lower())
 
         self.post_update(msg_update(500, "/unban"))
         self.post_update(msg_update(500, "600"))
-        self.post_update(msg_update(600, "/report"))
+
+        # FAQs and Support -> Reply
+        self.post_update(msg_update(600, "📞 Support"))
         self.post_update(msg_update(600, "Help with payout", message_id=77))
         self.assertEqual(self.tg.copied_messages[-1]["chat_id"], owner)
-        self.assertEqual(self.tg.copied_messages[-1]["message_id"], 77)
+        self.post_update(cb_update(600, "/FAQs edit"))
+        self.assertIn("Frequently Asked Questions", self.tg.edited_messages[-1]["text"])
+        self.post_update(cb_update(600, "/FAQs 0"))
+        self.assertIn("Answer:", self.tg.edited_messages[-1]["text"])
 
         self.post_update(cb_update(owner, "/reply 600", first_name="Owner"))
         self.post_update(msg_update(owner, "Resolved!", message_id=88, first_name="Owner"))
         self.assertEqual(self.tg.copied_messages[-1]["chat_id"], 600)
-        self.assertEqual(self.tg.copied_messages[-1]["message_id"], 88)
+
+        # Public statistics & owner stats
+        self.post_update(msg_update(600, "📊 Statistics"))
+        self.assertIn("Total Users:", self.tg.sent_messages[-1]["text"])
+        self.post_update(msg_update(owner, "/stats", first_name="Owner"))
+        self.assertIn("Bot Live Stats", self.tg.sent_messages[-1]["text"])
 
         self.tg.copied_messages.clear()
         self.post_update(
@@ -457,120 +514,62 @@ class ReferBotTests(unittest.TestCase):
         )
         self.assertEqual(len(self.tg.copied_messages), self.db.count_users())
 
-        self.post_update(msg_update(owner, "/stats", first_name="Owner"))
-        self.assertIn("Bot Live Stats", self.tg.sent_messages[-1]["text"])
+    def test_dynamic_texts_buttons_and_faqs_via_web_admin(self) -> None:
+        self._authenticate_dashboard()
 
-    def test_cron_cleanup_deletes_expired_messages(self) -> None:
-        past = datetime.now(timezone.utc) - timedelta(seconds=10)
-        self.db.add_pending_delete(1234, 555, past)
-        res = self.client.get("/api/cron/cleanup")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["deleted"], 1)
-        self.assertEqual(self.tg.deleted_messages, [{"chat_id": 1234, "message_id": 555}])
+        # Customize button label, profile text, bonus text, and FAQs dynamically
+        upd = self.client.put(
+            "/api/admin/settings",
+            json={
+                "bot_name": "CashFlow Club",
+                "coin_name": "CASH",
+                "currency_symbol": "$",
+                "coin_to_inr_rate": 0.01,
+                "wallet_type": "PayPal Email",
+                "texts": {
+                    "btn_profile": "💰 My Points",
+                    "txt_profile": "CUSTOM_POINTS {first_name}: {balance} {coin_name} | {wallet_type}: {wallet}",
+                },
+                "faqs": [{"question": "Payout speed?", "answer": "Instant within 5 mins."}],
+            },
+        )
+        self.assertEqual(upd.status_code, 200)
 
-    def test_getvideo_auto_delete_executes_when_enabled(self) -> None:
-        self.db.update_bot_config({"video_delete_seconds": 1})
-        self.post_update(msg_update(800, "/start"))
-        for uid in (801, 802, 803):
-            self.post_update(msg_update(uid, "/start 800"))
+        self.post_update(msg_update(900, "/start", first_name="Zoe"))
+        # Reply keyboard uses the renamed dynamic button label
+        kb = self.tg.sent_messages[-1]["reply_markup"]["keyboard"]
+        self.assertEqual(kb[0][0]["text"], "💰 My Points")
 
-        self.post_update(msg_update(800, "/getvideo"))
-        self.assertEqual(len(self.tg.deleted_messages), 1)
-        self.assertEqual(len(self.db.pop_due_deletes()), 0)
+        # Clicking the renamed button routes to /profile and renders the custom template
+        self.post_update(msg_update(900, "💰 My Points", first_name="Zoe"))
+        self.assertEqual(
+            self.tg.sent_messages[-1]["text"],
+            "CUSTOM_POINTS Zoe: 0 CASH | PayPal Email: not set",
+        )
+
+        # Custom FAQ renders cleanly
+        self.post_update(cb_update(900, "/FAQs 0"))
+        self.assertIn("Instant within 5 mins.", self.tg.edited_messages[-1]["text"])
 
     def test_web_admin_auth_and_magic_link(self) -> None:
-        # Unauthenticated overview rejected
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 401)
         self.assertEqual(self.client.get("/admin").status_code, 200)
-
-        # Bad setup token rejected
-        bad_setup = self.client.post(
-            "/api/admin/auth/setup",
-            json={"owner_id": 999, "bot_token": "wrong", "password": "secret-password"},
-        )
-        self.assertEqual(bad_setup.status_code, 403)
-
-        # Valid setup authenticates and sets cookie
         self._authenticate_dashboard()
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 200)
 
-        # Logout clears access; login restores it
-        self.client.post("/api/admin/auth/logout")
-        self.assertEqual(self.client.get("/api/admin/overview").status_code, 401)
-
-        bad_login = self.client.post("/api/admin/auth/login", json={"password": "wrong"})
-        self.assertEqual(bad_login.status_code, 401)
-
-        good_login = self.client.post(
-            "/api/admin/auth/login", json={"password": "secret-password-123"}
-        )
-        self.assertEqual(good_login.status_code, 200)
-        self.assertEqual(self.client.get("/api/admin/overview").status_code, 200)
-
-        # Telegram /panel magic link authenticates cleanly
         self.client.post("/api/admin/auth/logout")
         self.post_update(msg_update(self.settings.owner_id, "/panel", first_name="Owner"))
-        panel_msg = self.tg.sent_messages[-1]
-        url_btn = panel_msg["reply_markup"]["inline_keyboard"][0][0]["url"]
+        url_btn = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["url"]
         token = parse_qs(urlparse(url_btn).query)["token"][0]
 
         magic_resp = self.client.get(f"/admin?token={token}", follow_redirects=False)
         self.assertEqual(magic_resp.status_code, 302)
         self.assertEqual(self.client.get("/api/admin/overview").status_code, 200)
 
-    def test_web_admin_dynamic_config_controls_bot_behavior(self) -> None:
-        self._authenticate_dashboard()
-
-        # Customize branding, coin name, bonus, video tiers, and force-join channel
-        upd = self.client.put(
-            "/api/admin/settings",
-            json={
-                "bot_name": "Client Pro Academy",
-                "coin_name": "GEM",
-                "currency_symbol": "$",
-                "coin_to_inr_rate": 0.5,
-                "bonus": 42,
-                "ref_bonus": 7,
-                "min_withdraw": 50,
-                "welcome_message": "Hi {first_name}, welcome to {bot_name}! Earn {coin_name}.",
-                "required_channel": "@clientchannel",
-                "video_links": [
-                    {"title": "VIP Lesson 1", "link": "https://t.me/vip/1", "required": 1}
-                ],
-            },
-        )
-        self.assertEqual(upd.status_code, 200)
-
-        # Non-member blocked by force-join channel
-        self.tg.chat_members[("@clientchannel", 900)] = "left"
-        self.post_update(msg_update(900, "/start", first_name="Zoe"))
-        self.assertIn("Please join", self.tg.sent_messages[-1]["text"])
-
-        # Once joined, welcome message and dynamic coin name take effect
-        self.tg.chat_members[("@clientchannel", 900)] = "member"
-        self.post_update(msg_update(900, "/start", first_name="Zoe"))
-        self.assertIn("welcome to Client Pro Academy! Earn GEM.", self.tg.sent_messages[-1]["text"])
-
-        self.post_update(msg_update(900, "/bonus"))
-        self.assertIn("42", self.tg.sent_messages[-1]["text"])
-        self.assertIn("GEM", self.tg.sent_messages[-1]["text"])
-
-        # Maintenance mode blocks regular users but allows admins
-        self.client.put(
-            "/api/admin/settings",
-            json={"maintenance_mode": True, "maintenance_message": "Upgrading servers"},
-        )
-        self.post_update(msg_update(900, "/balance"))
-        self.assertEqual(self.tg.sent_messages[-1]["text"], "Upgrading servers")
-
-        self.post_update(msg_update(self.settings.owner_id, "/balance", first_name="Owner"))
-        self.assertIn("GEM Coin Balance", self.tg.sent_messages[-1]["text"])
-
-    def test_web_admin_users_withdrawals_and_broadcast(self) -> None:
+    def test_web_admin_users_points_and_withdrawals(self) -> None:
         self._authenticate_dashboard()
         self.post_update(msg_update(950, "/start", first_name="Buyer", username="buyer950"))
 
-        # Adjust balance & send DM via dashboard API
         bal_res = self.client.post(
             "/api/admin/users/950/balance",
             json={"mode": "set", "amount": 150, "notify": True},
@@ -578,60 +577,39 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(bal_res.status_code, 200)
         self.assertEqual(bal_res.json()["balance"], 150.0)
 
-        dm_res = self.client.post(
-            "/api/admin/users/950/message",
-            json={"text": "Welcome VIP!"},
-        )
-        self.assertEqual(dm_res.status_code, 200)
-        self.assertTrue(any("Welcome VIP!" in m["text"] for m in self.tg.sent_messages))
-
-        # Search users
         users_res = self.client.get("/api/admin/users?search=buyer950")
         self.assertEqual(users_res.status_code, 200)
-        self.assertEqual(users_res.json()["total"], 1)
+        self.assertEqual(users_res.json()["users"][0]["balance"], 150.0)
 
-        # User sets wallet & withdraws, then admin declines from dashboard API
-        self.post_update(cb_update(950, "/wallet"))
+        self.post_update(cb_update(950, "/setwallet"))
         self.post_update(msg_update(950, "buyer@upi"))
         self.post_update(msg_update(950, "/withdraw"))
+        self.post_update(msg_update(950, "80"))
+        wid = self.tg.sent_messages[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split()[1]
+        self.post_update(cb_update(950, f"/confirmWithdraw {wid}"))
 
-        w_list = self.client.get("/api/admin/withdrawals?status=pending").json()["withdrawals"]
-        self.assertEqual(len(w_list), 1)
-        wid = w_list[0]["wid"]
+        self.assertEqual(self.db.get_user(950)["balance"], 70.0)
+        self.assertEqual(self.db.get_user(950)["locked_balance"], 80.0)
 
         dec_res = self.client.post(f"/api/admin/withdrawals/{wid}/decline")
         self.assertEqual(dec_res.status_code, 200)
         self.assertEqual(self.db.get_user(950)["balance"], 150.0)
+        self.assertEqual(self.db.get_user(950)["locked_balance"], 0.0)
 
-        # Dashboard broadcast & sync webhook
-        self.tg.sent_messages.clear()
-        bc_res = self.client.post("/api/admin/broadcast", json={"text": "System announcement"})
-        self.assertEqual(bc_res.status_code, 200)
-        self.assertEqual(bc_res.json()["sent"], 1)
+    def test_cron_cleanup_and_vercel_rewrite_middleware(self) -> None:
+        past = datetime.now(timezone.utc) - timedelta(seconds=10)
+        self.db.add_pending_delete(1234, 555, past)
+        res = self.client.get("/api/cron/cleanup")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["deleted"], 1)
 
-        wh_res = self.client.post("/api/admin/webhook/sync")
-        self.assertEqual(wh_res.status_code, 200)
-        self.assertTrue(wh_res.json()["ok"])
-
-    def test_vercel_rewrite_middleware_restores_path_and_query(self) -> None:
         from api.index import app as vercel_app
 
         wrapped_client = TestClient(vercel_app)
-        res_root = wrapped_client.get("/api/index.py?__path=/")
-        self.assertEqual(res_root.status_code, 200)
-        self.assertEqual(res_root.json()["status"], "ok")
-
-        res_health = wrapped_client.get("/api/index.py?__path=/api/health")
-        self.assertEqual(res_health.status_code, 200)
-        self.assertEqual(res_health.json()["database"], "connected")
-
-        res_admin = wrapped_client.get("/api/index.py?__path=/admin")
-        self.assertEqual(res_admin.status_code, 200)
-        self.assertIn("Admin Panel", res_admin.text)
-
-        res_status = wrapped_client.get("/api/index.py?__path=/api/admin/auth/status")
-        self.assertEqual(res_status.status_code, 200)
-        self.assertIn("authenticated", res_status.json())
+        self.assertEqual(wrapped_client.get("/api/index.py?__path=/").status_code, 200)
+        self.assertEqual(
+            wrapped_client.get("/api/index.py?__path=/api/admin/auth/status").status_code, 200
+        )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""User-facing commands: /start, /help, /menu, /checkrefs, /getvideo, /bonus."""
+"""User-facing monetary commands: /start, /homeMenu, /joined, /bonus, /referral, /help."""
 
 from __future__ import annotations
 
@@ -6,23 +6,98 @@ import asyncio
 from datetime import timedelta
 from urllib.parse import urlencode
 
-from app.config import DEFAULT_WELCOME_MESSAGE
+from app.config import DEFAULT_COMMAND_TEXTS, DEFAULT_WELCOME_MESSAGE
 from app.db import utc_now
 from app.handlers.common import (
     BotContext,
+    check_required_channel,
     escape_html,
     format_num,
+    format_user_link,
     get_bot_username,
     parse_int_arg,
+    render_dynamic_text,
     render_template,
+    verify_membership_channels,
 )
 
 
-async def handle_start(ctx: BotContext, is_new: bool) -> None:
-    """Handle /start [referrer_id], registering new users and crediting referrals."""
+async def _finalize_pending_referral_and_notify(
+    ctx: BotContext, config: dict
+) -> None:
+    """Credit the pending referrer once all mandatory channels are joined."""
+    per_refer = float(config.get("ref_bonus", 5.0))
+    awarded, ref_id, new_count = ctx.db.finalize_referral(ctx.user_id, per_refer)
+    if not awarded or not ref_id:
+        return
+
+    referred_link = format_user_link(
+        ctx.user_id, ctx.first_name, ctx.last_name, ctx.username
+    )
+    msg = render_dynamic_text(
+        config,
+        "txt_referral_earned",
+        ctx=ctx,
+        per_refer=format_num(per_refer),
+        referred_link=referred_link,
+        total_referrals=new_count,
+    )
+    await ctx.tg.send_message(
+        ref_id, msg, parse_mode="HTML", disable_web_page_preview=True
+    )
+
+    coin_name = escape_html(config.get("coin_name") or "PTS")
+    ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+    ctx.db.add_user_history(
+        ref_id,
+        f"➕ Referral ({referred_link}): <u>{format_num(per_refer)} {coin_name}</u> {ts}",
+    )
+
+
+async def handle_home_menu(ctx: BotContext, show_welcome: bool = False) -> None:
+    """Send the main reply-keyboard menu built dynamically from config texts."""
     config = ctx.db.get_bot_config()
-    coin_name = str(config.get("coin_name") or "YEY")
-    bot_name = str(config.get("bot_name") or "SoS Academy")
+    texts = config.get("texts") or DEFAULT_COMMAND_TEXTS
+
+    def btn(key: str) -> str:
+        return str(texts.get(key) or DEFAULT_COMMAND_TEXTS[key])
+
+    keyboard: list[list[dict[str, str]]] = [
+        [{"text": btn("btn_profile")}, {"text": btn("btn_bonus")}],
+        [{"text": btn("btn_referral")}, {"text": btn("btn_withdraw")}],
+        [{"text": btn("btn_support")}, {"text": btn("btn_statistics")}],
+    ]
+    if ctx.db.is_user_admin(ctx.user_id):
+        keyboard.insert(0, [{"text": btn("btn_admin_panel")}])
+
+    if show_welcome:
+        bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
+        coin_name = str(config.get("coin_name") or "PTS")
+        wallet_type = str(config.get("wallet_type") or "UPI ID")
+        welcome_tpl = str(config.get("welcome_message") or DEFAULT_WELCOME_MESSAGE)
+        text = render_template(
+            welcome_tpl,
+            bot_name=escape_html(bot_name),
+            first_name=escape_html(ctx.first_name),
+            coin_name=escape_html(coin_name),
+            wallet_type=escape_html(wallet_type),
+            user_id=ctx.user_id,
+        )
+    else:
+        text = render_dynamic_text(config, "txt_menu_welcome", ctx=ctx)
+
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        text,
+        parse_mode="HTML",
+        reply_markup={"keyboard": keyboard, "resize_keyboard": True},
+    )
+
+
+async def handle_start(ctx: BotContext, is_new: bool) -> None:
+    """Handle /start [referrer_id], channel verification, and referral tracking."""
+    config = ctx.db.get_bot_config()
+    bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
 
     if is_new and ctx.settings.owner_id and config.get("notify_owner_new_user", True):
         uname = f"@{escape_html(ctx.username)}" if ctx.username else "N/A"
@@ -38,80 +113,234 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
         )
 
     ref_id = parse_int_arg(ctx.args)
-    if ref_id and ref_id != ctx.user_id:
-        bonus = float(config.get("ref_bonus", 1.0))
-        awarded, new_count = ctx.db.record_referral(ref_id, ctx.user_id, bonus)
-        if awarded:
+    if ref_id:
+        status = ctx.db.set_pending_referrer(ctx.user_id, ref_id)
+        if status == "self":
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                render_dynamic_text(config, "txt_referral_self", ctx=ctx),
+                parse_mode="HTML",
+            )
+        elif status == "already":
+            await ctx.tg.send_message(
+                ctx.chat_id,
+                render_dynamic_text(config, "txt_referral_already", ctx=ctx),
+                parse_mode="HTML",
+            )
+        elif status == "ok" and config.get("membership_channels"):
+            referred_link = format_user_link(
+                ctx.user_id, ctx.first_name, ctx.last_name, ctx.username
+            )
             await ctx.tg.send_message(
                 ref_id,
-                (
-                    "🎉 You got a new referral!\n"
-                    f"🪙 +{format_num(bonus)} {coin_name} Coin(s)\n\n"
-                    f"Total referrals: {new_count}"
+                render_dynamic_text(
+                    config,
+                    "txt_referral_pending_join",
+                    ctx=ctx,
+                    referred_link=referred_link,
                 ),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
             )
 
-    welcome_tpl = str(config.get("welcome_message") or DEFAULT_WELCOME_MESSAGE)
-    welcome_text = render_template(
-        welcome_tpl,
-        bot_name=escape_html(bot_name),
-        first_name=escape_html(ctx.first_name),
-        coin_name=escape_html(coin_name),
-        user_id=ctx.user_id,
-    )
-    await ctx.tg.send_message(ctx.chat_id, welcome_text, parse_mode="HTML")
+    if not await check_required_channel(ctx, config):
+        return
+
+    await handle_home_menu(ctx, show_welcome=True)
+    await _finalize_pending_referral_and_notify(ctx, config)
+
+
+async def handle_joined(ctx: BotContext) -> None:
+    """Verify channel membership when user taps '✅ Joined'."""
+    config = ctx.db.get_bot_config()
+    unjoined, admin_errors = await verify_membership_channels(ctx, config)
+    if admin_errors:
+        if ctx.callback_query_id:
+            await ctx.tg.answer_callback_query(
+                ctx.callback_query_id,
+                "Bot is not admin in: " + ", ".join(admin_errors),
+                show_alert=True,
+            )
+        return
+
+    if unjoined:
+        if ctx.callback_query_id:
+            await ctx.tg.answer_callback_query(
+                ctx.callback_query_id,
+                "Please join all channels first: " + ", ".join(unjoined),
+                show_alert=True,
+            )
+        return
+
+    if ctx.message_id:
+        await ctx.tg.delete_message(ctx.chat_id, ctx.message_id)
+
+    await handle_home_menu(ctx, show_welcome=True)
+    await _finalize_pending_referral_and_notify(ctx, config)
 
 
 async def handle_help(ctx: BotContext) -> None:
-    """Show available user commands."""
+    """Show available user commands dynamically."""
     config = ctx.db.get_bot_config()
-    coin_name = escape_html(config.get("coin_name") or "YEY")
+    await get_bot_username(ctx, config)
+    config = ctx.db.get_bot_config()
     await ctx.tg.send_message(
         ctx.chat_id,
-        (
-            "🤖 <b>Available Commands</b>\n\n"
-            "/start - Launch the bot\n"
-            "/menu - Referral link &amp; video rewards\n"
-            f"/bonus - Claim daily {coin_name} bonus\n"
-            "/checkrefs - Check your referral count\n"
-            "/getvideo - Unlock &amp; view video rewards\n"
-            f"/balance - View your {coin_name} coin balance\n"
-            "/setwallet - View or set your UPI ID\n"
-            "/wallet - Set or update your UPI ID\n"
-            "/withdraw - Request a withdrawal\n"
-            "/report - Contact admin / report an issue"
-        ),
+        render_dynamic_text(config, "txt_help", ctx=ctx),
         parse_mode="HTML",
     )
 
 
-async def handle_menu(ctx: BotContext) -> None:
-    """Send the referral menu with share link, referral count, and video unlock buttons."""
+async def handle_referral(ctx: BotContext, edit: bool = False) -> None:
+    """Display referral stats, per-refer reward, earned points, and copy/share link."""
     config = ctx.db.get_bot_config()
     bot_username = await get_bot_username(ctx, config)
     ref_link = f"https://t.me/{bot_username}?start={ctx.user_id}"
     share_text = str(
-        config.get("share_text") or "Check this cool non-monetary refer and earn bot"
+        config.get("share_text") or "Join this Refer & Earn bot and start earning!"
     )
-    query = urlencode({"url": ref_link, "text": share_text})
-    share_link = f"https://t.me/share/url?{query}"
+    share_url = f"https://t.me/share/url?{urlencode({'url': ref_link, 'text': share_text})}"
 
-    keyboard: list[list[dict[str, str]]] = [
-        [{"text": "Share My Referral Link", "url": share_link}],
-        [{"text": "Check My Referrals", "callback_data": "/checkrefs"}],
+    txt = render_dynamic_text(config, "txt_referral", ctx=ctx, ref_link=ref_link)
+    buttons: list[list[dict[str, Any]]] = [
+        [
+            {"text": "🔗 Copy Link", "copy_text": {"text": ref_link}},
+            {"text": "📤 Share", "url": share_url},
+        ],
+        [{"text": "📄 Referral List", "callback_data": "/checkReferralList"}],
     ]
-    if config.get("video_rewards_enabled", True):
-        keyboard.append([{"text": "Get My Video", "callback_data": "/getvideo"}])
+    if config.get("video_rewards_enabled"):
+        buttons.append([{"text": "🎬 Get My Video", "callback_data": "/getvideo"}])
 
-    menu_msg = str(
-        config.get("menu_message")
-        or "Invite friends using your referral link to unlock the video."
+    if edit and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id,
+            ctx.message_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": buttons},
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": buttons},
+        )
+
+
+async def handle_check_referral_list(ctx: BotContext) -> None:
+    """Show the user's 10 most recent referred users."""
+    config = ctx.db.get_bot_config()
+    refs = ctx.db.get_recent_referrals(ctx.user_id, limit=10)
+    if not refs:
+        list_txt = render_dynamic_text(config, "txt_referral_list_empty", ctx=ctx)
+    else:
+        lines = []
+        for idx, u in enumerate(refs, start=1):
+            link = format_user_link(
+                int(u["telegram_id"]),
+                str(u.get("first_name") or "User"),
+                u.get("last_name"),
+                u.get("username"),
+            )
+            lines.append(f"{idx}. {link}")
+        list_txt = "\n\n".join(lines)
+
+    txt = render_dynamic_text(
+        config, "txt_referral_list", ctx=ctx, referral_list=list_txt
     )
+    markup = {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "/referral back"}]]}
+
+    if ctx.is_callback and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id,
+            ctx.message_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+
+async def handle_bonus(ctx: BotContext) -> None:
+    """Claim the configurable periodic points bonus."""
+    config = ctx.db.get_bot_config()
+    if not config.get("daily_bonus_enabled", True):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_bonus_disabled", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    bonus_amount = float(config.get("bonus", 10.0))
+    if bonus_amount <= 0:
+        bonus_amount = 10.0
+    cooldown_hours = float(config.get("bonus_cooldown_hours", 24.0))
+
+    claimed, new_balance, remaining_secs = ctx.db.claim_daily_bonus(
+        ctx.user_id, bonus_amount, cooldown_hours=cooldown_hours
+    )
+    if not claimed:
+        h, rem = divmod(remaining_secs, 3600)
+        m, s = divmod(rem, 60)
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(
+                config,
+                "txt_bonus_cooldown",
+                ctx=ctx,
+                wait_hours=h,
+                wait_minutes=m,
+                wait_seconds=s,
+            ),
+            parse_mode="HTML",
+        )
+        return
+
+    coin_name = escape_html(config.get("coin_name") or "PTS")
+    ts = utc_now().strftime("[%d %b, %Y %H:%M UTC]")
+    ctx.db.add_user_history(
+        ctx.user_id,
+        f"➕ Bonus: <u>{format_num(bonus_amount)} {coin_name}</u> {ts}",
+    )
+
     await ctx.tg.send_message(
         ctx.chat_id,
-        menu_msg,
-        reply_markup={"inline_keyboard": keyboard},
+        render_dynamic_text(
+            config,
+            "txt_bonus_claimed",
+            ctx=ctx,
+            balance=format_num(new_balance),
+        ),
+        parse_mode="HTML",
     )
+
+    public_log = str(config.get("public_log_channel") or "").strip()
+    if public_log and config.get("do_log_bonus"):
+        bot_username = await get_bot_username(ctx, config)
+        full_name = f"{ctx.first_name} {ctx.last_name or ''}".strip() or ctx.first_name
+        await ctx.tg.send_message(
+            public_log,
+            (
+                "🎁 <b>New User Claimed Bonus</b>\n\n"
+                f"👤 <b>User:</b> {escape_html(full_name)}\n"
+                f"💰 <b>Amount:</b> {format_num(bonus_amount)} {coin_name}"
+            ),
+            parse_mode="HTML",
+            reply_markup={
+                "inline_keyboard": [[{"text": "🤖 Bot", "url": f"https://t.me/{bot_username}"}]]
+            },
+        )
 
 
 async def handle_checkrefs(ctx: BotContext) -> None:
@@ -132,9 +361,9 @@ async def handle_checkrefs(ctx: BotContext) -> None:
 
 
 async def handle_getvideo(ctx: BotContext) -> None:
-    """Send unlocked protected video links and auto-delete them after delay."""
+    """Send unlocked protected video links if video rewards are enabled."""
     config = ctx.db.get_bot_config()
-    if not config.get("video_rewards_enabled", True):
+    if not config.get("video_rewards_enabled", False):
         await ctx.tg.send_message(
             ctx.chat_id, "⛔ Video rewards are currently disabled by admin."
         )
@@ -146,9 +375,7 @@ async def handle_getvideo(ctx: BotContext) -> None:
     protect = bool(config.get("protect_video_content", True))
 
     if not video_links:
-        await ctx.tg.send_message(
-            ctx.chat_id, "📭 No video rewards are configured yet."
-        )
+        await ctx.tg.send_message(ctx.chat_id, "📭 No video rewards are configured yet.")
         return
 
     protected_message_ids: list[int] = []
@@ -208,45 +435,3 @@ async def handle_getvideo(ctx: BotContext) -> None:
             for mid in protected_message_ids:
                 await ctx.tg.delete_message(ctx.chat_id, mid)
                 ctx.db.remove_pending_delete(ctx.chat_id, mid)
-
-
-async def handle_bonus(ctx: BotContext) -> None:
-    """Claim the configurable daily coin bonus."""
-    config = ctx.db.get_bot_config()
-    if not config.get("daily_bonus_enabled", True):
-        await ctx.tg.send_message(
-            ctx.chat_id, "⛔ Daily bonus is currently disabled by admin."
-        )
-        return
-
-    coin_name = escape_html(config.get("coin_name") or "YEY")
-    bonus_amount = float(config.get("bonus", 10.0))
-    if bonus_amount <= 0:
-        bonus_amount = 10.0
-    cooldown_hours = float(config.get("bonus_cooldown_hours", 24.0))
-
-    claimed, new_balance, remaining_secs = ctx.db.claim_daily_bonus(
-        ctx.user_id, bonus_amount, cooldown_hours=cooldown_hours
-    )
-    if not claimed:
-        h, rem = divmod(remaining_secs, 3600)
-        m, s = divmod(rem, 60)
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            (
-                "<b>📛 Bonus Already Claimed!</b>\n\n"
-                f"▶️ Come back in ⏳ {h}h {m}m {s}s to claim again."
-            ),
-            parse_mode="HTML",
-        )
-        return
-
-    await ctx.tg.send_message(
-        ctx.chat_id,
-        (
-            "🎉 <b>Bonus Claimed!</b>\n\n"
-            f"You've received <b>{format_num(bonus_amount)}</b> {coin_name} Coin(s) today.\n"
-            f"💰 Current Balance: <b>{format_num(new_balance)}</b> {coin_name}"
-        ),
-        parse_mode="HTML",
-    )

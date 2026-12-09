@@ -1,155 +1,230 @@
-"""Wallet, balance, and withdrawal commands driven by dynamic MongoDB settings."""
+"""Profile, points/balance, transaction history, wallet, and withdrawal flows."""
 
 from __future__ import annotations
 
-from app.db import utc_now
-from app.handlers.common import BotContext, escape_html, format_inr, format_num
+from app.handlers.common import (
+    BotContext,
+    check_required_channel,
+    escape_html,
+    format_inr,
+    format_num,
+    format_user_link,
+    parse_float_arg,
+    render_dynamic_text,
+)
 
 
-async def handle_balance(ctx: BotContext) -> None:
-    """Show the user's current coin balance and a Withdraw button if enabled."""
+async def handle_profile(ctx: BotContext, edit: bool = False) -> None:
+    """Display user's points/balance, locked balance, referrals, and wallet."""
     config = ctx.db.get_bot_config()
-    coin_name = escape_html(config.get("coin_name") or "YEY")
     user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
-    balance = float(user.get("balance", 0.0))
-    coins_str = format_num(balance)
-    formatted_date = utc_now().strftime("%A %d %B %Y").replace(" 0", " ")
-
-    reply_markup = None
-    if config.get("withdrawals_enabled", True):
-        reply_markup = {
-            "inline_keyboard": [
-                [
-                    {
-                        "text": f"💳 Withdraw {coins_str} {config.get('coin_name') or 'YEY'}",
-                        "callback_data": "/withdraw",
-                    }
-                ]
-            ]
-        }
-
-    await ctx.tg.send_message(
-        ctx.chat_id,
-        (
-            f"<b>👤 Name :</b> {escape_html(ctx.first_name)}"
-            f"\n<b>🆔 User ID :</b> <code>{ctx.user_id}</code>"
-            f"\n\n<b>🪙 {coin_name} Coin Balance :</b> <code>{coins_str} {coin_name}</code>"
-            f"\n\n🗓️ Today is {formatted_date}"
-        ),
-        parse_mode="HTML",
-        reply_markup=reply_markup,
+    coin_name = escape_html(config.get("coin_name") or "PTS")
+    locked = float(user.get("locked_balance", 0.0))
+    locked_line = (
+        f"🔐 <b>Locked Balance:</b> <code>{format_num(locked)} {coin_name}</code>\n"
+        if locked > 0
+        else ""
     )
+    wallet = user.get("wallet")
+    wallet_btn_txt = "Change" if wallet else "Set"
+
+    ctx.user_doc = user
+    txt = render_dynamic_text(
+        config,
+        "txt_profile",
+        ctx=ctx,
+        locked_balance_line=locked_line,
+    )
+    markup = {
+        "inline_keyboard": [
+            [
+                {"text": f"🏦 {wallet_btn_txt} Wallet", "callback_data": "/setwallet"},
+                {"text": "📃 History", "callback_data": "/checkHistory"},
+            ]
+        ]
+    }
+
+    if edit and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id,
+            ctx.message_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+
+
+async def handle_check_history(ctx: BotContext) -> None:
+    """Display the user's recent 10 transaction history items."""
+    config = ctx.db.get_bot_config()
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    items = list(user.get("history") or [])
+    if not items:
+        hist_txt = render_dynamic_text(config, "txt_history_empty", ctx=ctx)
+    else:
+        hist_txt = "\n\n".join(f"{i}. {item}" for i, item in enumerate(items, start=1))
+
+    txt = render_dynamic_text(config, "txt_history", ctx=ctx, history=hist_txt)
+    markup = {"inline_keyboard": [[{"text": "⬅️ Back", "callback_data": "/profile back"}]]}
+
+    if ctx.is_callback and ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id,
+            ctx.message_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+    else:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            txt,
+            parse_mode="HTML",
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
 
 
 async def handle_setwallet(ctx: BotContext) -> None:
-    """Display the currently configured UPI ID and a button to set/change it."""
-    wallet = ctx.user_doc.get("wallet")
-    if not wallet:
-        text = (
-            "<b>💡 Your current UPI ID is:</b> <code>not set</code>\n\n"
-            "<i>It will be used for future withdrawals.</i>"
-        )
-        btn_text = "🚧 Set Wallet 🚧"
-    else:
-        text = (
-            f"<b>💡 Your current UPI ID is:</b> <code>{escape_html(wallet)}</code>\n\n"
-            "<i>This wallet will be used for all future withdrawals.</i>"
-        )
-        btn_text = "🚧 Change Wallet 🚧"
-
-    await ctx.tg.send_message(
-        ctx.chat_id,
-        text,
-        parse_mode="HTML",
-        reply_markup={
-            "inline_keyboard": [[{"text": btn_text, "callback_data": "/wallet"}]]
-        },
-    )
+    """Prompt user to set or update their payout wallet."""
+    await handle_wallet_prompt(ctx)
 
 
 async def handle_wallet_prompt(ctx: BotContext) -> None:
-    """Prompt the user to enter their UPI ID and enter /wallet reply state."""
+    """Prompt the user to enter their payout wallet address and enter /wallet state."""
+    config = ctx.db.get_bot_config()
     ctx.db.set_user_state(ctx.user_id, {"command": "/wallet"})
     await ctx.tg.send_message(
         ctx.chat_id,
-        (
-            "<b>✏️ Send your UPI ID (e.g., user@upi) to use for future withdrawals.</b>\n\n"
-            "<i>⚠️ Make sure it's correct. This UPI will be used to send your money.</i>"
-        ),
+        render_dynamic_text(config, "txt_set_wallet_prompt", ctx=ctx),
         parse_mode="HTML",
-        reply_markup={
-            "keyboard": [[{"text": "⛔ Cancel"}]],
-            "resize_keyboard": True,
-            "one_time_keyboard": True,
-        },
     )
 
 
 async def handle_wallet_reply(ctx: BotContext) -> None:
-    """Persist the user's UPI ID reply and display their updated balance."""
-    upi_id = ctx.text.strip()
-    if not upi_id:
-        await ctx.tg.send_message(ctx.chat_id, "⚠️ Please send a valid UPI ID.")
+    """Persist the user's wallet address and display confirmation + profile."""
+    config = ctx.db.get_bot_config()
+    wallet_addr = ctx.text.strip()
+    if not wallet_addr:
+        await ctx.tg.send_message(ctx.chat_id, "⚠️ Please send a valid wallet address.")
         return
 
-    ctx.db.set_user_wallet(ctx.user_id, upi_id)
+    ctx.db.set_user_wallet(ctx.user_id, wallet_addr)
+    ctx.user_doc = ctx.db.get_user(ctx.user_id) or ctx.user_doc
     await ctx.tg.send_message(
         ctx.chat_id,
-        f"<b>✅ Wallet Set Successfully!</b>\n\n💡 UPI ID saved: <code>{escape_html(upi_id)}</code>",
+        render_dynamic_text(
+            config,
+            "txt_set_wallet_saved",
+            ctx=ctx,
+            wallet=escape_html(wallet_addr),
+        ),
         parse_mode="HTML",
-        reply_markup={"remove_keyboard": True},
     )
-    await handle_balance(ctx)
+    await handle_profile(ctx)
 
 
 async def handle_withdraw(ctx: BotContext) -> None:
-    """Validate balance & wallet, deduct MinW atomically, and notify admin."""
+    """Start monetary withdrawal flow: validate membership, balance, wallet, then ask amount."""
     config = ctx.db.get_bot_config()
     if not config.get("withdrawals_enabled", True):
         await ctx.tg.send_message(
-            ctx.chat_id, "⛔ Withdrawals are currently disabled by admin."
-        )
-        return
-
-    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
-    wallet = user.get("wallet")
-    if not wallet:
-        await ctx.tg.send_message(
             ctx.chat_id,
-            "🚫 You haven't set your UPI ID yet.\nUse /setwallet to add your wallet.",
-        )
-        return
-
-    min_w = float(config.get("min_withdraw", 100.0))
-    if min_w <= 0:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            "⚠️ Minimum withdrawal amount is not set properly by admin.",
-        )
-        return
-
-    coin_name = escape_html(config.get("coin_name") or "YEY")
-    currency = escape_html(config.get("currency_symbol") or "₹")
-    rate = float(config.get("coin_to_inr_rate", 0.1))
-    balance = float(user.get("balance", 0.0))
-
-    if balance < min_w:
-        await ctx.tg.send_message(
-            ctx.chat_id,
-            (
-                f"⛔ You need at least {format_num(min_w)} {coin_name} Coins to withdraw.\n\n"
-                f"💰 Your Balance: <b>{format_num(balance)}</b> {coin_name}\n"
-                f"🧾 Required: <b>{format_num(min_w)}</b> {coin_name} = {currency}{format_inr(min_w, rate)}"
-            ),
+            render_dynamic_text(config, "txt_withdraw_disabled", ctx=ctx),
             parse_mode="HTML",
         )
         return
 
-    deducted = ctx.db.deduct_balance_if_sufficient(ctx.user_id, min_w)
-    if deducted is None:
+    if not await check_required_channel(ctx, config):
+        return
+
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    ctx.user_doc = user
+    balance = float(user.get("balance", 0.0))
+    if balance <= 0:
         await ctx.tg.send_message(
             ctx.chat_id,
-            "⛔ Insufficient balance for withdrawal.",
+            render_dynamic_text(config, "txt_withdraw_no_balance", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    if not user.get("wallet"):
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_no_wallet", ctx=ctx),
+            parse_mode="HTML",
+            reply_markup={
+                "inline_keyboard": [
+                    [{"text": "🏦 Set Wallet Address", "callback_data": "/setwallet"}]
+                ]
+            },
+        )
+        return
+
+    ctx.db.set_user_state(ctx.user_id, {"command": "/onWithdraw"})
+    await ctx.tg.send_message(
+        ctx.chat_id,
+        render_dynamic_text(config, "txt_withdraw_amount_prompt", ctx=ctx),
+        parse_mode="HTML",
+    )
+
+
+async def handle_withdraw_amount_reply(ctx: BotContext) -> None:
+    """Validate entered withdrawal amount and present Confirm / Cancel buttons."""
+    config = ctx.db.get_bot_config()
+    user = ctx.db.get_user(ctx.user_id) or ctx.user_doc
+    ctx.user_doc = user
+
+    amount = parse_float_arg(ctx.text)
+    if amount is None or amount <= 0:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_invalid_amount", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    balance = float(user.get("balance", 0.0))
+    if amount > balance:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_insufficient", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    min_w = float(config.get("min_withdraw", 50.0))
+    max_w = float(config.get("max_withdraw", 5000.0))
+    if amount < min_w:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_below_min", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+    if max_w > 0 and amount > max_w:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_above_max", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    wallet_addr = str(user.get("wallet") or "")
+    if not wallet_addr:
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_no_wallet", ctx=ctx),
+            parse_mode="HTML",
         )
         return
 
@@ -157,45 +232,123 @@ async def handle_withdraw(ctx: BotContext) -> None:
         user_id=ctx.user_id,
         name=ctx.first_name,
         username=ctx.username,
-        wallet=wallet,
-        amount=min_w,
+        wallet=wallet_addr,
+        amount=amount,
+        status="confirming",
     )
     wid = req["wid"]
-    inr_val = format_inr(min_w, rate)
-    min_w_str = format_num(min_w)
+    rate = float(config.get("coin_to_inr_rate", 1.0))
 
+    txt = render_dynamic_text(
+        config,
+        "txt_withdraw_confirm",
+        ctx=ctx,
+        amount=format_num(amount),
+        fiat_value=format_inr(amount, rate),
+        wallet=escape_html(wallet_addr),
+    )
     await ctx.tg.send_message(
         ctx.chat_id,
-        (
-            "✅ Withdrawal request sent!\n\n"
-            f"💸 Amount: <b>{min_w_str} {coin_name}</b> ({currency}{inr_val})\n"
-            f"💳 UPI ID: <code>{escape_html(wallet)}</code>\n"
-            f"🆔 Request ID: <code>{wid}</code>\n\n"
-            "⏳ Please wait while admin reviews your request."
-        ),
+        txt,
         parse_mode="HTML",
+        reply_markup={
+            "inline_keyboard": [
+                [
+                    {"text": "☑️ Confirm", "callback_data": f"/confirmWithdraw {wid}"},
+                    {"text": "❌ Cancel", "callback_data": f"/cancelWithdraw {wid}"},
+                ]
+            ]
+        },
     )
 
-    if ctx.settings.owner_id and config.get("notify_owner_withdrawal", True):
-        time_str = req["created_at"].strftime("%Y-%m-%d %H:%M:%S UTC")
+
+async def handle_confirm_withdraw(ctx: BotContext) -> None:
+    """Lock balance, mark withdrawal pending, and notify private log / owner."""
+    wid = ctx.args.strip()
+    if not wid:
+        return
+
+    config = ctx.db.get_bot_config()
+    req = ctx.db.transition_withdrawal_status(wid, "confirming", "pending")
+    if not req or int(req["user_id"]) != ctx.user_id:
+        return
+
+    amount = float(req.get("amount", 0.0))
+    locked_user = ctx.db.lock_balance_if_sufficient(ctx.user_id, amount)
+    if locked_user is None:
+        ctx.db.transition_withdrawal_status(wid, "pending", "cancelled")
         await ctx.tg.send_message(
-            ctx.settings.owner_id,
+            ctx.chat_id,
+            render_dynamic_text(config, "txt_withdraw_insufficient", ctx=ctx),
+            parse_mode="HTML",
+        )
+        return
+
+    submitted_txt = render_dynamic_text(
+        config,
+        "txt_withdraw_submitted",
+        ctx=ctx,
+        amount=format_num(amount),
+        wid=wid,
+    )
+    if ctx.message_id:
+        await ctx.tg.edit_message_text(
+            ctx.chat_id, ctx.message_id, submitted_txt, parse_mode="HTML"
+        )
+    else:
+        await ctx.tg.send_message(ctx.chat_id, submitted_txt, parse_mode="HTML")
+
+    target_chat = str(config.get("private_log_channel") or "").strip() or (
+        ctx.settings.owner_id if config.get("notify_owner_withdrawal", True) else 0
+    )
+    if target_chat:
+        coin_name = escape_html(config.get("coin_name") or "PTS")
+        currency = escape_html(config.get("currency_symbol") or "₹")
+        rate = float(config.get("coin_to_inr_rate", 1.0))
+        wallet_type = escape_html(config.get("wallet_type") or "UPI ID")
+        user_link = format_user_link(
+            ctx.user_id, ctx.first_name, ctx.last_name, ctx.username
+        )
+        uname_line = f"\n📛 <b>Username:</b> @{escape_html(ctx.username)}" if ctx.username else ""
+        time_str = req["created_at"].strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        await ctx.tg.send_message(
+            target_chat,
             (
-                "📤 <b>New Withdrawal Request</b>\n\n"
-                f"👤 <b>Name:</b> {escape_html(ctx.first_name)}"
+                "📤 <b>New Withdrawal Request</b> #withdraw\n\n"
+                f"👤 <b>User:</b> {user_link}{uname_line}"
                 f"\n🆔 <b>ID:</b> <code>{ctx.user_id}</code>"
-                f"\n💰 <b>Amount:</b> {min_w_str} {coin_name} = {currency}{inr_val}"
-                f"\n💳 <b>Wallet:</b> <code>{escape_html(wallet)}</code>"
+                f"\n💰 <b>Amount:</b> {format_num(amount)} {coin_name} ({currency}{format_inr(amount, rate)})"
+                f"\n💳 <b>{wallet_type}:</b> <code>{escape_html(req.get('wallet'))}</code>"
                 f"\n🔖 <b>Request ID:</b> <code>{wid}</code>"
                 f"\n⏱ <b>Time:</b> {time_str}"
             ),
             parse_mode="HTML",
+            disable_web_page_preview=True,
             reply_markup={
                 "inline_keyboard": [
                     [
                         {"text": "✅ Approve", "callback_data": f"/approve {wid}"},
-                        {"text": "❌ Decline", "callback_data": f"/decline {wid}"},
+                        {"text": "❌ Reject", "callback_data": f"/decline {wid}"},
                     ]
                 ]
             },
         )
+
+
+async def handle_cancel_withdraw(ctx: BotContext) -> None:
+    """Cancel an unconfirmed withdrawal request."""
+    wid = ctx.args.strip()
+    if not wid:
+        return
+
+    config = ctx.db.get_bot_config()
+    req = ctx.db.transition_withdrawal_status(wid, "confirming", "cancelled")
+    if not req or int(req["user_id"]) != ctx.user_id:
+        return
+
+    txt = render_dynamic_text(config, "txt_withdraw_cancelled", ctx=ctx)
+    if ctx.message_id:
+        await ctx.tg.edit_message_text(ctx.chat_id, ctx.message_id, txt, parse_mode="HTML")
+    else:
+        await ctx.tg.send_message(ctx.chat_id, txt, parse_mode="HTML")

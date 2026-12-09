@@ -1,4 +1,4 @@
-"""Shared context, formatting utilities, and permission guards for handlers."""
+"""Shared context, dynamic text rendering, membership checks, and auth guards."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import html
 from dataclasses import dataclass
 from typing import Any
 
-from app.config import Settings
+from app.config import DEFAULT_COMMAND_TEXTS, Settings
 from app.db import BotDatabase
 from app.telegram import TelegramClient
 
@@ -20,12 +20,14 @@ class BotContext:
     chat_id: int
     user_id: int
     first_name: str
+    last_name: str | None
     username: str | None
     message_id: int | None
     text: str
     args: str
     reply_to_message: dict[str, Any] | None
     is_callback: bool
+    callback_query_id: str | None
     user_doc: dict[str, Any]
     db: BotDatabase
     tg: TelegramClient
@@ -34,14 +36,14 @@ class BotContext:
 
 
 def format_num(value: float) -> str:
-    """Format a numeric coin/currency amount without trailing .0 when whole."""
+    """Format a numeric point/currency amount without trailing .0 when whole."""
     if abs(value - round(value)) < 1e-9:
         return str(int(round(value)))
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def format_inr(amount: float, rate: float) -> str:
-    """Convert coin amount to fiat currency display string."""
+    """Convert point amount to fiat currency display string."""
     return format_num(amount * rate)
 
 
@@ -56,6 +58,75 @@ def render_template(template: str, **values: Any) -> str:
     for key, val in values.items():
         rendered = rendered.replace("{" + key + "}", str(val))
     return rendered
+
+
+def format_user_link(
+    user_id: int,
+    first_name: str,
+    last_name: str | None = None,
+    username: str | None = None,
+) -> str:
+    """Build an HTML clickable profile link for a Telegram user."""
+    full_name = f"{first_name or ''} {last_name or ''}".strip() or "User"
+    if username:
+        url = f"https://t.me/{escape_html(username)}"
+    else:
+        url = f"tg://user?id={user_id}"
+    return f'<a href="{url}">{escape_html(full_name)}</a>'
+
+
+def render_dynamic_text(
+    config: dict[str, Any],
+    key: str,
+    *,
+    ctx: BotContext | None = None,
+    **extra: Any,
+) -> str:
+    """Render any dynamic command text template from MongoDB with global & local variables."""
+    texts = config.get("texts") if isinstance(config.get("texts"), dict) else {}
+    template = str(texts.get(key) or DEFAULT_COMMAND_TEXTS.get(key) or "")
+
+    coin_name = escape_html(config.get("coin_name") or "PTS")
+    currency_symbol = escape_html(config.get("currency_symbol") or "₹")
+    rate = float(config.get("coin_to_inr_rate", 1.0))
+
+    values: dict[str, Any] = {
+        "bot_name": escape_html(config.get("bot_name") or "Refer & Earn Bot"),
+        "bot_username": escape_html(config.get("bot_username") or "YourBot"),
+        "coin_name": coin_name,
+        "currency_symbol": currency_symbol,
+        "wallet_type": escape_html(config.get("wallet_type") or "UPI ID"),
+        "bonus": format_num(float(config.get("bonus", 10.0))),
+        "bonus_interval": format_num(float(config.get("bonus_cooldown_hours", 24.0))),
+        "per_refer": format_num(float(config.get("ref_bonus", 5.0))),
+        "min_withdraw": format_num(float(config.get("min_withdraw", 50.0))),
+        "max_withdraw": format_num(float(config.get("max_withdraw", 5000.0))),
+        "powered_by_text": escape_html(config.get("powered_by_text") or "Dhyey Stores"),
+        "powered_by_url": escape_html(config.get("powered_by_url") or "https://t.me/dhyeygotyou"),
+    }
+
+    if ctx is not None:
+        full_name = f"{ctx.first_name} {ctx.last_name or ''}".strip() or ctx.first_name
+        user = ctx.user_doc or {}
+        bal = float(user.get("balance", 0.0))
+        locked = float(user.get("locked_balance", 0.0))
+        values.update(
+            {
+                "user_id": ctx.user_id,
+                "first_name": escape_html(ctx.first_name),
+                "full_name": escape_html(full_name),
+                "username": escape_html(ctx.username or "N/A"),
+                "balance": format_num(bal),
+                "locked_balance": format_num(locked),
+                "fiat_value": format_inr(bal, rate),
+                "referral_count": int(user.get("referral_count", 0)),
+                "referral_earned": format_num(float(user.get("referral_earned", 0.0))),
+                "wallet": escape_html(user.get("wallet") or "not set"),
+            }
+        )
+
+    values.update(extra)
+    return render_template(template, **values)
 
 
 def parse_int_arg(raw: str) -> int | None:
@@ -103,29 +174,79 @@ async def get_bot_username(ctx: BotContext, config: dict[str, Any] | None = None
     return "YourBot"
 
 
+async def verify_membership_channels(
+    ctx: BotContext, config: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Return (unjoined_channels, admin_error_channels) for configured channels."""
+    channels = [
+        str(c).strip()
+        for c in (config.get("membership_channels") or [])
+        if str(c).strip()
+    ]
+    if not channels or ctx.db.is_user_admin(ctx.user_id):
+        return [], []
+
+    unjoined: list[str] = []
+    admin_errors: list[str] = []
+    for ch in channels:
+        res = await ctx.tg.get_chat_member(ch, ctx.user_id)
+        if not res.get("ok"):
+            admin_errors.append(ch)
+            continue
+        status = (res.get("result") or {}).get("status", "")
+        if status in {"left", "kicked"}:
+            unjoined.append(ch)
+    return unjoined, admin_errors
+
+
+def build_join_channels_keyboard(channels: list[str]) -> dict[str, Any]:
+    """Build inline URL buttons (2 per row) + Joined confirmation button."""
+    rows: list[list[dict[str, str]]] = []
+    row: list[dict[str, str]] = []
+    for ch in channels:
+        url = (
+            f"https://t.me/{ch.lstrip('@')}"
+            if ch.startswith("@")
+            else f"https://t.me/c/{ch.replace('-100', '')}"
+        )
+        row.append({"text": ch, "url": url})
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([{"text": "✅ Joined", "callback_data": "/joined"}])
+    return {"inline_keyboard": rows}
+
+
 async def check_required_channel(ctx: BotContext, config: dict[str, Any]) -> bool:
-    """Verify optional required_channel membership; returns True if allowed."""
-    channel = str(config.get("required_channel") or "").strip()
-    if not channel or ctx.db.is_user_admin(ctx.user_id):
-        return True
-
-    res = await ctx.tg.get_chat_member(channel, ctx.user_id)
-    if not res.get("ok"):
-        return True
-
-    status = (res.get("result") or {}).get("status", "")
-    if status in {"left", "kicked"}:
-        buttons: list[list[dict[str, str]]] = []
-        if channel.startswith("@"):
-            buttons.append(
-                [{"text": "📢 Join Channel", "url": f"https://t.me/{channel.lstrip('@')}"}]
-            )
-        buttons.append([{"text": "✅ I Joined", "callback_data": "/start"}])
+    """Verify mandatory membership channels; prompts user and returns False if unjoined."""
+    unjoined, admin_errors = await verify_membership_channels(ctx, config)
+    if admin_errors:
+        joined_list = "\n• ".join(admin_errors)
         await ctx.tg.send_message(
             ctx.chat_id,
-            f"📢 Please join <b>{escape_html(channel)}</b> first to use this bot.",
+            f"⚠️ Bot is not admin in these channels:\n• {escape_html(joined_list)}\n\n⏳ Please wait while admin fixes this!",
+        )
+        return False
+
+    if unjoined:
+        all_channels = [
+            str(c).strip()
+            for c in (config.get("membership_channels") or [])
+            if str(c).strip()
+        ]
+        txt = render_dynamic_text(
+            config,
+            "txt_start_join_channels",
+            ctx=ctx,
+            channels=", ".join(unjoined),
+        )
+        await ctx.tg.send_message(
+            ctx.chat_id,
+            txt,
             parse_mode="HTML",
-            reply_markup={"inline_keyboard": buttons},
+            reply_markup=build_join_channels_keyboard(all_channels),
         )
         return False
     return True

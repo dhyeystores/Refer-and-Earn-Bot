@@ -65,6 +65,29 @@ class TelegramClient:
             },
         )
 
+    async def edit_message_text(
+        self,
+        chat_id: int | str,
+        message_id: int,
+        text: str,
+        *,
+        parse_mode: str | None = None,
+        reply_markup: dict[str, Any] | None = None,
+        disable_web_page_preview: bool | None = None,
+    ) -> dict[str, Any]:
+        """Edit an existing message text and inline keyboard."""
+        return await self._post(
+            "editMessageText",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "parse_mode": parse_mode,
+                "reply_markup": reply_markup,
+                "disable_web_page_preview": disable_web_page_preview,
+            },
+        )
+
     async def copy_message(
         self,
         chat_id: int | str,
