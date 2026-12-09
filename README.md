@@ -17,6 +17,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - Real-time metrics: total users, banned users, admin count, total global referrals, total available points, pending withdrawals, total withdrawn points, total requests, and webhook status.
   - **Test Bot** button (`POST /api/admin/test-bot`) to verify Telegram `getMe` connectivity and bot token validity.
   - **Sync Webhook** button (`POST /api/admin/webhook/sync`) to register the production `/api/webhook` URL (with optional `WEBHOOK_SECRET`) directly from the dashboard.
+- **Mobile-Optimized Web Interface**: Phone-friendly layout with a sticky scrollable tab bar, mobile **Sign Out** button in the topbar, 2-column stats grid, single-column stacked forms, touch-friendly buttons, zoom-safe `16px` mobile inputs, and horizontally scrollable tables.
 
 ### B. Dynamic Branding, Monetary Economy & Rewards
 - **Full Branding Control**: Edit `bot_name`, `bot_username`, `powered_by_text`, and `powered_by_url` live.
@@ -87,8 +88,8 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - **Step 3 — Web IP Check**: One-tap **🌐 Verify Connection** link to `/verify-ip` followed by **✅ Check** confirmation.
 
 ### B. Menu, Navigation & Earning
-- **Clean Reply Keyboard Menu Everywhere**: Persistent Reply Keyboard dashboard (`/start`, `/homeMenu`, profile, invite, withdraw confirm/cancel, FAQs, tasks, and admin panel) plus support for custom Telegram `/` commands and dynamic button labels.
-- **Periodic Claimable Bonus & Daily Streaks (`/bonus`)**: Claim configurable bonus points every `bonus_cooldown_hours` with progressive consecutive-day streak bonuses and an exact countdown (`Xh Ym Zs`) when on cooldown.
+- **Clean Reply Keyboard Menu Everywhere**: Persistent Reply Keyboard dashboard (`/start`, `/homeMenu`, Balance/Profile, Invite, Withdraw, Tasks, Redeem, Leaderboard, Support, Statistics, and Admin Panel — with the Bonus button removed from the menu) plus support for custom Telegram `/` commands and dynamic button labels.
+- **Periodic Claimable Bonus & Daily Streaks (`/bonus` command)**: Claim configurable bonus points every `bonus_cooldown_hours` via `/bonus` with progressive consecutive-day streak bonuses and an exact countdown (`Xh Ym Zs`) when on cooldown.
 - **Top Referrers Leaderboard (`/top`)**: View top 10 referrers and referral earnings live.
 - **Promo / Gift Codes (`/redeem`)**: Redeem admin-issued bonus codes once per account.
 - **Task / Offer Wall (`/tasks`)**: Complete listed tasks/sponsor channels and claim one-time point rewards.
@@ -138,7 +139,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
 ├── scripts/
 │   └── set_webhook.py      # CLI helper to register Telegram webhook
 ├── tests/
-│   └── test_bot.py         # 18 unit & FastAPI integration tests (in-memory Mongo mock)
+│   └── test_bot.py         # 20 unit & FastAPI integration tests (in-memory Mongo mock)
 ├── .env.example
 ├── requirements.txt
 └── vercel.json             # Explicit loop-free path rewrites via ?__path=...
