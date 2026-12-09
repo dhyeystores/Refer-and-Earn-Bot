@@ -246,6 +246,10 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
 async def handle_joined(ctx: BotContext) -> None:
     """Verify channel membership when user taps '✅ Joined'."""
     config = ctx.db.get_bot_config()
+    from app.handlers.verify import check_account_profile, run_verification_gate
+
+    if not await check_account_profile(ctx, config):
+        return
     unjoined, admin_errors = await verify_membership_channels(ctx, config)
     if admin_errors:
         if ctx.callback_query_id:
@@ -267,8 +271,6 @@ async def handle_joined(ctx: BotContext) -> None:
 
     if ctx.message_id:
         await ctx.tg.delete_message(ctx.chat_id, ctx.message_id)
-
-    from app.handlers.verify import run_verification_gate
 
     if not await run_verification_gate(ctx, config):
         return

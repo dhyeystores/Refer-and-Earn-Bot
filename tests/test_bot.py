@@ -1036,12 +1036,49 @@ class ReferBotTests(unittest.TestCase):
         self.assertFalse(cfg["verify_phone_enabled"])
         self.assertFalse(cfg["verify_ip_enabled"])
 
-        # Enable all 3 verification methods at once
+        # Enable all 3 verification methods at once -> new user MUST pass ALL 3 sequentially
         self.post_update(cb_update(owner, "/toggleVerify all_on", first_name="Owner"))
         cfg = self.db.get_bot_config()
         self.assertTrue(cfg["verify_captcha_enabled"])
         self.assertTrue(cfg["verify_phone_enabled"])
         self.assertTrue(cfg["verify_ip_enabled"])
+
+        # User 3002 starts -> gets Step 1/3 (Captcha); /profile is blocked until all 3 pass
+        self.post_update(msg_update(3002, "/start", first_name="AllThree", username="allthree"))
+        self.assertIn("Step 1/3", self.tg.sent_messages[-1]["text"])
+        code_3002 = self.db.get_user(3002)["pending_state"]["code"]
+        self.post_update(msg_update(3002, code_3002, first_name="AllThree", username="allthree"))
+
+        # After Captcha -> Step 2/3 (Phone); trying /profile now still blocks at Phone
+        self.assertIn("Step 2/3", self.tg.sent_messages[-1]["text"])
+        self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
+        self.assertIn("Step 2/3", self.tg.sent_messages[-1]["text"])
+        self.post_update(
+            msg_update(
+                3002,
+                "",
+                first_name="AllThree",
+                username="allthree",
+                contact={"user_id": 3002, "phone_number": "+919123456789"},
+            )
+        )
+
+        # After Phone -> Step 3/3 (Web IP); trying /profile now still blocks at Web IP
+        self.assertIn("Step 3/3", self.tg.sent_messages[-1]["text"])
+        self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
+        self.assertIn("Step 3/3", self.tg.sent_messages[-1]["text"])
+
+        # Completing Web IP unlocks the bot
+        ip_msg_3 = self.tg.sent_messages[-1]
+        v_url_3 = ip_msg_3["reply_markup"]["inline_keyboard"][0][0]["url"]
+        v_tok_3 = parse_qs(urlparse(v_url_3).query)["token"][0]
+        res_3 = self.client.get(
+            f"/verify-ip?token={v_tok_3}",
+            headers={"x-forwarded-for": "10.0.0.99", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(res_3.status_code, 200)
+        self.post_update(msg_update(3002, "/profile", first_name="AllThree", username="allthree"))
+        self.assertIn("Your Balance", self.tg.sent_messages[-1]["text"])
 
         # Disable all 3 at once, then turn on Phone only
         self.post_update(cb_update(owner, "/toggleVerify all_off", first_name="Owner"))

@@ -145,6 +145,25 @@ def generate_captcha_code(length: int = 6) -> str:
     return "".join(secrets.choice(_CAPTCHA_ALPHABET) for _ in range(length))
 
 
+def _verification_step_footer(
+    cfg: dict[str, Any], current_step: str
+) -> str:
+    """Build a concise progress label when multiple verification modes are active."""
+    active: list[str] = []
+    if cfg.get("verify_captcha_enabled"):
+        active.append("captcha")
+    if cfg.get("verify_phone_enabled"):
+        active.append("phone")
+    if cfg.get("verify_ip_enabled"):
+        active.append("ip")
+    if len(active) <= 1 or current_step not in active:
+        return ""
+    idx = active.index(current_step) + 1
+    labels = {"captcha": "Captcha", "phone": "Phone", "ip": "Web IP"}
+    flow = " → ".join(labels[s] for s in active)
+    return f"\n\n<i>Step {idx}/{len(active)} ({flow})</i>"
+
+
 async def _send_captcha_prompt(
     ctx: BotContext, config: dict[str, Any], key: str, *, edit: bool = False
 ) -> None:
@@ -153,6 +172,7 @@ async def _send_captcha_prompt(
         ctx.user_id, {"command": "/verifyCaptcha", "code": code}
     )
     txt = render_dynamic_text(config, key, ctx=ctx, captcha_code=code)
+    txt += _verification_step_footer(config, "captcha")
     markup = {"inline_keyboard": [[{"text": "🔄 New Code", "callback_data": "/newCaptcha"}]]}
     if edit and ctx.message_id:
         await ctx.tg.edit_message_text(
@@ -166,9 +186,11 @@ async def _send_captcha_prompt(
 
 async def _send_phone_prompt(ctx: BotContext, config: dict[str, Any]) -> None:
     ctx.db.set_user_state(ctx.user_id, {"command": "/verifyPhone"})
+    txt = render_dynamic_text(config, "txt_verify_phone", ctx=ctx)
+    txt += _verification_step_footer(config, "phone")
     await ctx.tg.send_message(
         ctx.chat_id,
-        render_dynamic_text(config, "txt_verify_phone", ctx=ctx),
+        txt,
         parse_mode="HTML",
         reply_markup={
             "keyboard": [[{"text": "📱 Share Phone Number", "request_contact": True}]],
@@ -189,9 +211,11 @@ async def _send_ip_prompt(ctx: BotContext, config: dict[str, Any]) -> None:
         buttons.append([{"text": "🌐 Verify Connection", "url": verify_url}])
     buttons.append([{"text": "✅ Check", "callback_data": "/checkVerify"}])
 
+    txt = render_dynamic_text(config, "txt_verify_ip", ctx=ctx)
+    txt += _verification_step_footer(config, "ip")
     await ctx.tg.send_message(
         ctx.chat_id,
-        render_dynamic_text(config, "txt_verify_ip", ctx=ctx),
+        txt,
         parse_mode="HTML",
         reply_markup={"inline_keyboard": buttons},
     )
@@ -226,6 +250,12 @@ async def run_verification_gate(
 async def complete_verification_flow(ctx: BotContext) -> None:
     """Proceed to next verification step, or finish onboarding and credit referral."""
     config = ctx.db.get_bot_config()
+    if not await check_account_profile(ctx, config):
+        return
+    from app.handlers.common import check_required_channel
+
+    if not await check_required_channel(ctx, config):
+        return
     if not await run_verification_gate(ctx, config):
         return
 
