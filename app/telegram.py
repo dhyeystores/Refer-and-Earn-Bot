@@ -173,3 +173,20 @@ class TelegramClient:
         return await self._post(
             "deleteWebhook", {"drop_pending_updates": drop_pending_updates}
         )
+
+    async def set_my_commands(
+        self,
+        commands: list[dict[str, str]],
+        scope: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Register the bot's slash command menu with Telegram."""
+        return await self._post(
+            "setMyCommands",
+            {"commands": commands, "scope": scope},
+        )
+
+    async def get_my_commands(
+        self, scope: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Fetch currently registered Telegram bot commands."""
+        return await self._post("getMyCommands", {"scope": scope})

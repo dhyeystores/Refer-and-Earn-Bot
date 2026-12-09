@@ -48,6 +48,18 @@ DEFAULT_WELCOME_MESSAGE = (
     "Choose an option below:"
 )
 
+DEFAULT_BOT_COMMANDS: list[dict[str, str]] = [
+    {"command": "start", "description": "Open main menu"},
+    {"command": "profile", "description": "View balance, points & wallet"},
+    {"command": "bonus", "description": "Claim periodic bonus"},
+    {"command": "referral", "description": "Get invite link & earnings"},
+    {"command": "withdraw", "description": "Withdraw points"},
+    {"command": "setwallet", "description": "Set payout wallet"},
+    {"command": "support", "description": "Contact admin & FAQs"},
+    {"command": "statistics", "description": "View bot statistics"},
+    {"command": "help", "description": "Show available commands"},
+]
+
 DEFAULT_FAQS: list[dict[str, str]] = [
     {
         "question": "How do I earn points?",
@@ -221,6 +233,8 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "error_sticker_id": DEFAULT_ERROR_STICKER_ID,
     "texts": DEFAULT_COMMAND_TEXTS,
     "faqs": DEFAULT_FAQS,
+    "bot_commands": DEFAULT_BOT_COMMANDS,
+    "auto_sync_commands": True,
     "admin_panel_password_hash": "",
     "session_secret": "",
     "total_requests": 0,

@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
 from app.config import Settings, get_settings
 from app.db import BotDatabase, get_mongo_database
+from app.handlers.common import ensure_commands_synced
 from app.handlers.router import cleanup_due_deletes, process_update
 from app.telegram import TelegramClient
 from app.web_admin import get_db, get_tg_client, router as web_admin_router
@@ -161,7 +162,12 @@ async def setup_webhook(
         secret_token=settings.webhook_secret,
         drop_pending_updates=drop_pending,
     )
-    return {"webhook_url": webhook_url, "telegram_response": result}
+    cmd_sync = await ensure_commands_synced(db, tg, settings, force=True)
+    return {
+        "webhook_url": webhook_url,
+        "telegram_response": result,
+        "commands_sync": cmd_sync,
+    }
 
 
 @app.get("/api/cron/cleanup")

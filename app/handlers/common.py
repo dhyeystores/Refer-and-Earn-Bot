@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
+import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.config import DEFAULT_COMMAND_TEXTS, Settings
+from app.config import DEFAULT_BOT_COMMANDS, DEFAULT_COMMAND_TEXTS, Settings
 from app.db import BotDatabase
 from app.telegram import TelegramClient
 
 _bot_username_cache: dict[str, str] = {}
+_synced_commands_cache: dict[str, str] = {}
 
 
 @dataclass
@@ -266,3 +270,77 @@ async def require_owner(ctx: BotContext) -> bool:
         return True
     await ctx.tg.send_message(ctx.chat_id, "⛔ You are not authorized to use this command.")
     return False
+
+
+def normalize_bot_commands(raw_commands: Any) -> list[dict[str, str]]:
+    """Validate and normalize Telegram BotCommand list ([a-z0-9_], 1-32 chars)."""
+    if not isinstance(raw_commands, list):
+        raise ValueError("bot_commands must be a list")
+
+    cleaned: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(raw_commands):
+        if not isinstance(item, dict):
+            raise ValueError(f"Invalid command entry at index {idx}")
+        cmd = str(item.get("command") or "").strip().lstrip("/").lower()
+        desc = str(item.get("description") or "").strip()
+        if not cmd and not desc:
+            continue
+        if not re.fullmatch(r"[a-z0-9_]{1,32}", cmd):
+            raise ValueError(
+                f"Invalid command '{cmd}': use 1-32 lowercase letters, digits, or underscores."
+            )
+        if not desc or len(desc) > 256:
+            raise ValueError(
+                f"Description for '/{cmd}' must be between 1 and 256 characters."
+            )
+        if cmd in seen:
+            raise ValueError(f"Duplicate command '/{cmd}'")
+        seen.add(cmd)
+        cleaned.append({"command": cmd, "description": desc})
+    return cleaned
+
+
+async def ensure_commands_synced(
+    db: BotDatabase,
+    tg: TelegramClient,
+    settings: Settings,
+    config: dict[str, Any] | None = None,
+    *,
+    force: bool = False,
+) -> dict[str, Any] | None:
+    """Sync configured bot commands to Telegram on /start or when changed."""
+    if not settings.bot_token:
+        return None
+
+    cfg = config or db.get_bot_config()
+    if not force and not cfg.get("auto_sync_commands", True):
+        return None
+
+    raw_cmds = cfg.get("bot_commands")
+    if raw_cmds is None:
+        raw_cmds = DEFAULT_BOT_COMMANDS
+    try:
+        commands = normalize_bot_commands(raw_cmds)
+    except ValueError:
+        commands = DEFAULT_BOT_COMMANDS
+
+    payload_hash = hashlib.sha256(
+        f"{settings.bot_token}:{json.dumps(commands, sort_keys=True)}".encode("utf-8")
+    ).hexdigest()
+
+    if (
+        not force
+        and (
+            _synced_commands_cache.get(settings.bot_token) == payload_hash
+            or cfg.get("commands_sync_hash") == payload_hash
+        )
+    ):
+        _synced_commands_cache[settings.bot_token] = payload_hash
+        return None
+
+    res = await tg.set_my_commands(commands)
+    if res.get("ok"):
+        _synced_commands_cache[settings.bot_token] = payload_hash
+        db.update_bot_config({"commands_sync_hash": payload_hash})
+    return res

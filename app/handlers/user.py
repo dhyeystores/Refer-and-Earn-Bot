@@ -11,6 +11,7 @@ from app.db import utc_now
 from app.handlers.common import (
     BotContext,
     check_required_channel,
+    ensure_commands_synced,
     escape_html,
     format_num,
     format_user_link,
@@ -117,8 +118,9 @@ async def handle_home_menu(
 
 
 async def handle_start(ctx: BotContext, is_new: bool) -> None:
-    """Handle /start [referrer_id], channel verification, and referral tracking."""
+    """Handle /start [referrer_id], auto-sync commands, check channels, and track referrals."""
     config = ctx.db.get_bot_config()
+    await ensure_commands_synced(ctx.db, ctx.tg, ctx.settings, config)
     bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
 
     if is_new and ctx.settings.owner_id and config.get("notify_owner_new_user", True):

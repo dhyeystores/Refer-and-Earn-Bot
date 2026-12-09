@@ -192,6 +192,7 @@ class FakeTelegramClient:
         self.stickers: list[dict[str, Any]] = []
         self.callbacks: list[dict[str, Any]] = []
         self.webhooks: list[dict[str, Any]] = []
+        self.my_commands_calls: list[list[dict[str, str]]] = []
         self.chat_members: dict[tuple[str | int, int], str] = {}
         self._next_msg_id = 100
 
@@ -250,6 +251,18 @@ class FakeTelegramClient:
         url = self.webhooks[-1]["url"] if self.webhooks else ""
         return {"ok": True, "result": {"url": url, "pending_update_count": 0}}
 
+    async def set_my_commands(
+        self, commands: list[dict[str, str]], scope: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        self.my_commands_calls.append(commands)
+        return {"ok": True, "result": True}
+
+    async def get_my_commands(
+        self, scope: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        latest = self.my_commands_calls[-1] if self.my_commands_calls else []
+        return {"ok": True, "result": latest}
+
 
 def make_settings(**overrides: Any) -> Settings:
     defaults = {
@@ -307,7 +320,9 @@ class ReferBotTests(unittest.TestCase):
         self.tg = FakeTelegramClient()
 
         from app.config import get_settings as config_get_settings
+        from app.handlers.common import _synced_commands_cache
 
+        _synced_commands_cache.clear()
         app.dependency_overrides[config_get_settings] = lambda: self.settings
         app.dependency_overrides[get_db] = lambda: self.db
         app.dependency_overrides[get_tg_client] = lambda: self.tg
@@ -610,6 +625,42 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(
             wrapped_client.get("/api/index.py?__path=/api/admin/auth/status").status_code, 200
         )
+
+    def test_auto_commands_on_start_and_web_admin_management(self) -> None:
+        # First /start automatically calls setMyCommands once
+        self.post_update(msg_update(970, "/start"))
+        self.assertEqual(len(self.tg.my_commands_calls), 1)
+        self.assertTrue(any(c["command"] == "start" for c in self.tg.my_commands_calls[0]))
+
+        # Subsequent /start skips duplicate setMyCommands calls
+        self.post_update(msg_update(971, "/start"))
+        self.assertEqual(len(self.tg.my_commands_calls), 1)
+
+        # Web Admin updates commands & descriptions -> immediately syncs to Telegram
+        self._authenticate_dashboard()
+        bad_res = self.client.put(
+            "/api/admin/settings",
+            json={"bot_commands": [{"command": "Bad-Cmd!", "description": "Invalid"}]},
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        custom_cmds = [
+            {"command": "start", "description": "Launch menu"},
+            {"command": "bonus", "description": "Grab daily reward"},
+        ]
+        ok_res = self.client.put(
+            "/api/admin/settings",
+            json={"bot_commands": custom_cmds, "auto_sync_commands": True},
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertTrue(ok_res.json()["commands_sync"]["ok"])
+        self.assertEqual(self.tg.my_commands_calls[-1], custom_cmds)
+
+        # Manual sync endpoint also pushes commands
+        sync_res = self.client.post("/api/admin/commands/sync")
+        self.assertEqual(sync_res.status_code, 200)
+        self.assertTrue(sync_res.json()["ok"])
+        self.assertEqual(self.tg.my_commands_calls[-1], custom_cmds)
 
 
 if __name__ == "__main__":

@@ -256,6 +256,7 @@
       </div>
       <button class="nav-btn active" data-tab="overview">📊 Overview</button>
       <button class="nav-btn" data-tab="settings">⚙️ Bot Settings</button>
+      <button class="nav-btn" data-tab="commands">🤖 Bot Commands</button>
       <button class="nav-btn" data-tab="texts">📝 Command Texts & FAQs</button>
       <button class="nav-btn" data-tab="withdrawals">💳 Withdrawals</button>
       <button class="nav-btn" data-tab="users">👥 Users & Points</button>
@@ -345,6 +346,29 @@
 
           <button class="btn" type="submit">💾 Save All Bot Settings</button>
         </form>
+      </section>
+
+      <!-- BOT COMMANDS TAB -->
+      <section id="tab-commands" class="tab-panel hidden">
+        <div class="card">
+          <div class="topbar" style="margin-bottom:10px">
+            <h3 style="margin:0">Telegram Slash Commands Menu (<code>setMyCommands</code>)</h3>
+            <div class="row">
+              <button class="btn btn-ghost btn-sm" type="button" onclick="resetDefaultCommands()">↺ Reset Defaults</button>
+              <button class="btn btn-sm" type="button" onclick="addBotCommand()">➕ Add Command</button>
+            </div>
+          </div>
+          <p class="hint">
+            These commands appear in Telegram's <code>/</code> menu. Command names must be 1–32 lowercase letters, digits, or underscores (no <code>/</code>).
+          </p>
+          <div style="margin-bottom:14px">
+            <label class="check-row"><input type="checkbox" id="autoSyncCommands" /> Auto-sync commands on <code>/start</code></label>
+          </div>
+          <div id="commandsContainer"></div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn" type="button" onclick="saveAndSyncCommands()">💾 Save & Sync to Telegram</button>
+          </div>
+        </div>
       </section>
 
       <!-- COMMAND TEXTS & FAQS TAB -->
@@ -483,6 +507,8 @@
     let currentConfig = {};
     let defaultTexts = {};
     let defaultFaqs = [];
+    let defaultCommands = [];
+    let commandsState = [];
     let textsState = {};
     let faqsState = [];
     let currentWithdrawalFilter = "pending";
@@ -639,9 +665,11 @@
         currentConfig = data.config;
         defaultTexts = data.default_texts || {};
         defaultFaqs = data.default_faqs || [];
+        defaultCommands = data.default_commands || [];
         document.getElementById("sidebarBotName").textContent = currentConfig.bot_name || "Refer & Earn Bot";
         renderOverview(data.stats, data.webhook, data.bot, data.token_hint);
         populateSettingsForm(currentConfig);
+        renderBotCommands(currentConfig);
         renderTextsAndFaqs(currentConfig);
         renderVideoConfig(currentConfig);
       } catch (err) {
@@ -719,6 +747,74 @@
         showToast("Error: " + err.message);
       }
     });
+
+    function renderBotCommands(cfg) {
+      document.getElementById("autoSyncCommands").checked = cfg.auto_sync_commands !== false;
+      commandsState = (cfg.bot_commands || defaultCommands).map(c => ({
+        command: c.command || "",
+        description: c.description || "",
+      }));
+      renderCommandsFields();
+    }
+
+    function renderCommandsFields() {
+      const wrap = document.getElementById("commandsContainer");
+      if (!commandsState.length) {
+        wrap.innerHTML = `<p class="hint">No commands configured. Click "Add Command" to add one.</p>`;
+        return;
+      }
+      wrap.innerHTML = commandsState.map((item, idx) => `
+        <div class="form-grid" style="padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;margin-bottom:8px;align-items:end">
+          <div class="field" style="margin:0">
+            <label>Command (without /)</label>
+            <input type="text" value="${esc(item.command)}" placeholder="start" onchange="commandsState[${idx}].command=this.value.replace(/^\\/+/, '').toLowerCase()" />
+          </div>
+          <div class="field" style="margin:0">
+            <label>Description</label>
+            <input type="text" value="${esc(item.description)}" placeholder="Open main menu" onchange="commandsState[${idx}].description=this.value" />
+          </div>
+          <div>
+            <button class="btn btn-danger btn-sm" type="button" onclick="removeBotCommand(${idx})">🗑 Remove</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function addBotCommand() {
+      commandsState.push({ command: "", description: "" });
+      renderCommandsFields();
+    }
+
+    function removeBotCommand(idx) {
+      commandsState.splice(idx, 1);
+      renderCommandsFields();
+    }
+
+    function resetDefaultCommands() {
+      if (!confirm("Reset bot commands menu to defaults?")) return;
+      commandsState = defaultCommands.map(c => ({ ...c }));
+      renderCommandsFields();
+      showToast("Default commands loaded — click Save & Sync to Telegram.");
+    }
+
+    async function saveAndSyncCommands() {
+      try {
+        const res = await api("/api/admin/settings", {
+          method: "PUT",
+          body: JSON.stringify({
+            auto_sync_commands: document.getElementById("autoSyncCommands").checked,
+            bot_commands: commandsState,
+          }),
+        });
+        currentConfig = res.config;
+        renderBotCommands(currentConfig);
+        const synced = res.commands_sync && res.commands_sync.ok;
+        const errDesc = res.commands_sync && res.commands_sync.description ? ` (${res.commands_sync.description})` : "";
+        showToast(synced ? "Commands saved & synced to Telegram!" : `Saved to DB, Telegram sync failed${errDesc}`);
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
 
     function renderTextsAndFaqs(cfg) {
       textsState = { ...defaultTexts, ...(cfg.texts || {}) };

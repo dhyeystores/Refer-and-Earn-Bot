@@ -18,9 +18,22 @@ from app.auth import (
     verify_password,
     verify_session_token,
 )
-from app.config import DEFAULT_COMMAND_TEXTS, DEFAULT_FAQS, Settings, get_settings
+from app.config import (
+    DEFAULT_BOT_COMMANDS,
+    DEFAULT_COMMAND_TEXTS,
+    DEFAULT_FAQS,
+    Settings,
+    get_settings,
+)
 from app.db import BotDatabase, get_mongo_database, utc_now
-from app.handlers.common import escape_html, format_inr, format_num, render_dynamic_text
+from app.handlers.common import (
+    ensure_commands_synced,
+    escape_html,
+    format_inr,
+    format_num,
+    normalize_bot_commands,
+    render_dynamic_text,
+)
 from app.telegram import TelegramClient
 
 router = APIRouter()
@@ -64,6 +77,8 @@ EDITABLE_CONFIG_KEYS = {
     "error_sticker_id",
     "texts",
     "faqs",
+    "bot_commands",
+    "auto_sync_commands",
 }
 
 
@@ -91,6 +106,7 @@ def _sanitize_config(config: dict[str, Any]) -> dict[str, Any]:
     cleaned = _serialize_doc(config)
     cleaned.pop("admin_panel_password_hash", None)
     cleaned.pop("session_secret", None)
+    cleaned.pop("commands_sync_hash", None)
     return cleaned
 
 
@@ -339,6 +355,7 @@ async def admin_overview(
         "config": config,
         "default_texts": DEFAULT_COMMAND_TEXTS,
         "default_faqs": DEFAULT_FAQS,
+        "default_commands": DEFAULT_BOT_COMMANDS,
         "owner_id": settings.owner_id,
         "admins": admins,
         "webhook": webhook_info,
@@ -351,7 +368,9 @@ async def admin_overview(
 async def admin_update_settings(
     payload: dict[str, Any],
     _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
     db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
 ) -> dict[str, Any]:
     """Update any dynamic bot settings in MongoDB Atlas."""
     updates: dict[str, Any] = {}
@@ -401,6 +420,12 @@ async def admin_update_settings(
                 if q and a:
                     cleaned_faqs.append({"question": q, "answer": a})
             updates["faqs"] = cleaned_faqs
+        elif key == "bot_commands":
+            try:
+                updates["bot_commands"] = normalize_bot_commands(val)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            updates["commands_sync_hash"] = ""
         elif key in {
             "coin_to_inr_rate",
             "bonus",
@@ -425,6 +450,7 @@ async def admin_update_settings(
             "video_rewards_enabled",
             "protect_video_content",
             "do_log_bonus",
+            "auto_sync_commands",
             "maintenance_mode",
             "notify_owner_new_user",
             "notify_owner_withdrawal",
@@ -440,7 +466,16 @@ async def admin_update_settings(
         raise HTTPException(status_code=400, detail="No valid settings fields provided.")
 
     updated = db.update_bot_config(updates)
-    return {"ok": True, "config": _sanitize_config(updated)}
+    commands_sync = None
+    if "bot_commands" in updates:
+        commands_sync = await ensure_commands_synced(
+            db, tg, settings, updated, force=True
+        )
+    return {
+        "ok": True,
+        "config": _sanitize_config(updated),
+        "commands_sync": commands_sync,
+    }
 
 
 @router.get("/api/admin/users")
@@ -666,7 +701,7 @@ async def admin_sync_webhook(
     db: BotDatabase = Depends(get_db),
     tg: TelegramClient = Depends(get_tg_client),
 ) -> dict[str, Any]:
-    """Register this deployment's /api/webhook URL with Telegram."""
+    """Register this deployment's /api/webhook URL and commands with Telegram."""
     base_url = _get_base_url(request)
     db.update_bot_config({"public_base_url": base_url})
     webhook_url = f"{base_url}/api/webhook"
@@ -674,7 +709,28 @@ async def admin_sync_webhook(
         webhook_url,
         secret_token=settings.webhook_secret or None,
     )
-    return {"ok": bool(res.get("ok")), "webhook_url": webhook_url, "telegram_response": res}
+    cmd_sync = await ensure_commands_synced(db, tg, settings, force=True)
+    return {
+        "ok": bool(res.get("ok")),
+        "webhook_url": webhook_url,
+        "telegram_response": res,
+        "commands_sync": cmd_sync,
+    }
+
+
+@router.post("/api/admin/commands/sync")
+async def admin_sync_commands(
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> dict[str, Any]:
+    """Push the configured bot commands menu to Telegram via setMyCommands."""
+    res = await ensure_commands_synced(db, tg, settings, force=True)
+    return {
+        "ok": bool(res and res.get("ok")),
+        "telegram_response": res or {"ok": False, "description": "BOT_TOKEN not configured."},
+    }
 
 
 @router.post("/api/admin/test-bot")
