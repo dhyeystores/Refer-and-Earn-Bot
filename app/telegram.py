@@ -50,8 +50,9 @@ class TelegramClient:
         disable_web_page_preview: bool | None = None,
         protect_content: bool | None = None,
         reply_to_message_id: int | None = None,
+        message_thread_id: int | None = None,
     ) -> dict[str, Any]:
-        """Send a text message to a Telegram chat."""
+        """Send a text message to a Telegram chat or forum topic."""
         return await self._post(
             "sendMessage",
             {
@@ -62,6 +63,7 @@ class TelegramClient:
                 "disable_web_page_preview": disable_web_page_preview,
                 "protect_content": protect_content,
                 "reply_to_message_id": reply_to_message_id,
+                "message_thread_id": message_thread_id,
             },
         )
 
@@ -95,6 +97,7 @@ class TelegramClient:
         message_id: int,
         *,
         reply_markup: dict[str, Any] | None = None,
+        message_thread_id: int | None = None,
     ) -> dict[str, Any]:
         """Copy any message (text or media) without a forward header."""
         return await self._post(
@@ -104,6 +107,7 @@ class TelegramClient:
                 "from_chat_id": from_chat_id,
                 "message_id": message_id,
                 "reply_markup": reply_markup,
+                "message_thread_id": message_thread_id,
             },
         )
 

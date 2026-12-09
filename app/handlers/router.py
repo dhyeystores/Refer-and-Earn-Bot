@@ -87,29 +87,9 @@ async def cleanup_due_deletes(db: BotDatabase, tg: TelegramClient) -> int:
 
 
 async def _notify_owner_error(ctx: BotContext, exc: Exception) -> None:
-    """Alert the owner on unhandled exceptions if enabled in dynamic settings."""
-    logger.exception("Unhandled error while processing update for user %s", ctx.user_id)
-    config = ctx.db.get_bot_config()
-    sticker_id = str(config.get("error_sticker_id") or "").strip()
-    if sticker_id:
-        await ctx.tg.send_sticker(ctx.chat_id, sticker_id)
-
-    if not ctx.settings.owner_id or not config.get("notify_owner_errors", True):
-        return
-
-    if ctx.username:
-        user_ref = f"@{escape_html(ctx.username)}"
-    else:
-        user_ref = f'<a href="tg://user?id={ctx.user_id}">{escape_html(ctx.first_name)}</a>'
-
-    await ctx.tg.send_message(
-        ctx.settings.owner_id,
-        (
-            "👋 <b>Hey Owner.</b>\n"
-            f"🙃 {user_ref} Got Error In This Bot.\n"
-            f"➡️ <i>{escape_html(type(exc).__name__)}: {escape_html(str(exc))}</i>"
-        ),
-        parse_mode="HTML",
+    """Log unhandled exceptions server-side without sending user/owner error spam."""
+    logger.exception(
+        "Unhandled error while processing update for user %s: %s", ctx.user_id, exc
     )
 
 

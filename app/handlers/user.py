@@ -15,10 +15,12 @@ from app.handlers.common import (
     escape_html,
     format_num,
     format_user_link,
+    get_admin_log_target,
     get_bot_username,
     parse_int_arg,
     render_dynamic_text,
     render_template,
+    resolve_log_target,
     verify_membership_channels,
     verify_membership_for_user,
 )
@@ -81,6 +83,22 @@ async def finalize_pending_referral_and_notify(
         ref_id,
         f"➕ Referral ({referred_link}): <u>{format_num(per_refer)} {coin_name}</u> {ts}",
     )
+
+    if str(config.get("log_chat_id") or "").strip():
+        log_chat, log_thread = get_admin_log_target(config)
+        if log_chat:
+            await ctx.tg.send_message(
+                log_chat,
+                (
+                    "🤝 <b>Referral Credited</b>\n"
+                    f"• Referrer ID: <code>{ref_id}</code> (total: {new_count})\n"
+                    f"• Referred: {referred_link} (<code>{ctx.user_id}</code>)\n"
+                    f"• Reward: <b>{format_num(per_refer)} {coin_name}</b>"
+                ),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                message_thread_id=log_thread,
+            )
 
 
 async def handle_home_menu(
@@ -175,18 +193,23 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
     await ensure_commands_synced(ctx.db, ctx.tg, ctx.settings, config)
     bot_name = str(config.get("bot_name") or "Refer & Earn Bot")
 
-    if is_new and ctx.settings.owner_id and config.get("notify_owner_new_user", True):
-        uname = f"@{escape_html(ctx.username)}" if ctx.username else "N/A"
-        await ctx.tg.send_message(
-            ctx.settings.owner_id,
-            (
-                f"🌎 <b>New {escape_html(bot_name)} User</b>\n"
-                f"╰┈➤ Name: {escape_html(ctx.first_name)}\n"
-                f"╰┈➤ ID: <code>{ctx.user_id}</code>\n"
-                f"╰┈➤ Username: {uname}"
-            ),
-            parse_mode="HTML",
+    if is_new and config.get("notify_owner_new_user", True):
+        log_chat, log_thread = get_admin_log_target(
+            config, fallback_chat_id=ctx.settings.owner_id
         )
+        if log_chat:
+            uname = f"@{escape_html(ctx.username)}" if ctx.username else "N/A"
+            await ctx.tg.send_message(
+                log_chat,
+                (
+                    f"🌎 <b>New {escape_html(bot_name)} User</b>\n"
+                    f"╰┈➤ Name: {escape_html(ctx.first_name)}\n"
+                    f"╰┈➤ ID: <code>{ctx.user_id}</code>\n"
+                    f"╰┈➤ Username: {uname}"
+                ),
+                parse_mode="HTML",
+                message_thread_id=log_thread,
+            )
 
     ref_id = parse_int_arg(ctx.args)
     ref_status = ""
@@ -426,22 +449,29 @@ async def handle_bonus(ctx: BotContext) -> None:
         reply_markup={"inline_keyboard": [[{"text": "← Menu", "callback_data": "/homeMenu back"}]]},
     )
 
-    public_log = str(config.get("public_log_channel") or "").strip()
-    if public_log and config.get("do_log_bonus"):
-        bot_username = await get_bot_username(ctx, config)
-        full_name = f"{ctx.first_name} {ctx.last_name or ''}".strip() or ctx.first_name
-        await ctx.tg.send_message(
-            public_log,
-            (
-                "🎁 <b>New User Claimed Bonus</b>\n\n"
-                f"👤 <b>User:</b> {escape_html(full_name)}\n"
-                f"💰 <b>Amount:</b> {format_num(bonus_amount)} {coin_name}"
-            ),
-            parse_mode="HTML",
-            reply_markup={
-                "inline_keyboard": [[{"text": "🤖 Bot", "url": f"https://t.me/{bot_username}"}]]
-            },
+    public_raw = str(config.get("public_log_channel") or "").strip() or str(
+        config.get("log_chat_id") or ""
+    ).strip()
+    if public_raw and config.get("do_log_bonus"):
+        pub_chat, pub_thread = resolve_log_target(
+            public_raw, default_thread_id=config.get("log_topic_id")
         )
+        if pub_chat:
+            bot_username = await get_bot_username(ctx, config)
+            full_name = f"{ctx.first_name} {ctx.last_name or ''}".strip() or ctx.first_name
+            await ctx.tg.send_message(
+                pub_chat,
+                (
+                    "🎁 <b>New User Claimed Bonus</b>\n\n"
+                    f"👤 <b>User:</b> {escape_html(full_name)}\n"
+                    f"💰 <b>Amount:</b> {format_num(bonus_amount)} {coin_name}"
+                ),
+                parse_mode="HTML",
+                reply_markup={
+                    "inline_keyboard": [[{"text": "🤖 Bot", "url": f"https://t.me/{bot_username}"}]]
+                },
+                message_thread_id=pub_thread,
+            )
 
 
 async def handle_checkrefs(ctx: BotContext) -> None:

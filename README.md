@@ -65,7 +65,7 @@ Only **3 environment variables** are required (`BOT_TOKEN`, `MONGODB_URI`, `OWNE
   - `/pending`, `/approve <wid>`, `/decline <wid>` — In-chat payout processing
   - `/contactuser` & `/reply <user_id>` — Direct user messaging and support ticket replies
   - `/broadcast` & Web Broadcast — Send HTML announcements to all registered users
-- **System Controls & Optional Video Rewards**: Toggle `maintenance_mode`, owner notifications (`notify_owner_new_user`, `notify_owner_withdrawal`, `notify_owner_errors`), `do_log_bonus`, error stickers, and optional referral-gated `/getvideo` tiers with `protect_content` + auto-delete timers.
+- **System Controls & Optional Video Rewards**: Configure `log_chat_id` + optional `log_topic_id` to route bot logs (new users, referrals, payouts, duplicate-IP bans, support) to a **Channel**, **Group**, **Forum Topic**, or **User PM**; toggle `maintenance_mode`, `notify_owner_new_user`, `notify_owner_withdrawal`, `do_log_bonus`, and optional referral-gated `/getvideo` tiers with `protect_content` + auto-delete timers.
 
 ---
 

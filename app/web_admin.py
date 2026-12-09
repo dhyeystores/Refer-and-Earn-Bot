@@ -31,9 +31,11 @@ from app.handlers.common import (
     escape_html,
     format_inr,
     format_num,
+    get_admin_log_target,
     normalize_bot_commands,
     normalize_membership_channels,
     render_dynamic_text,
+    resolve_log_target,
 )
 from app.telegram import TelegramClient
 
@@ -69,6 +71,8 @@ EDITABLE_CONFIG_KEYS = {
     "required_channel",
     "private_log_channel",
     "public_log_channel",
+    "log_chat_id",
+    "log_topic_id",
     "do_log_bonus",
     "welcome_message",
     "menu_message",
@@ -79,8 +83,6 @@ EDITABLE_CONFIG_KEYS = {
     "maintenance_message",
     "notify_owner_new_user",
     "notify_owner_withdrawal",
-    "notify_owner_errors",
-    "error_sticker_id",
     "texts",
     "faqs",
     "bot_commands",
@@ -483,7 +485,6 @@ async def admin_update_settings(
             "maintenance_mode",
             "notify_owner_new_user",
             "notify_owner_withdrawal",
-            "notify_owner_errors",
         }:
             updates[key] = bool(val)
         elif key == "bot_username":
@@ -684,16 +685,33 @@ async def admin_approve_withdrawal(
 
     public_log = str(config.get("public_log_channel") or "").strip()
     if public_log:
-        await tg.send_message(
-            public_log,
-            (
-                "📤 <b>New Withdrawal Sent</b>\n\n"
-                f"👤 <b>User:</b> {escape_html(req.get('name'))}\n"
-                f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n\n"
-                "💳 <b>Wallet Address:</b> <u>Hidden</u>"
-            ),
-            parse_mode="HTML",
-        )
+        pub_chat, pub_thread = resolve_log_target(public_log)
+        if pub_chat:
+            await tg.send_message(
+                pub_chat,
+                (
+                    "📤 <b>New Withdrawal Sent</b>\n\n"
+                    f"👤 <b>User:</b> {escape_html(req.get('name'))}\n"
+                    f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n\n"
+                    "💳 <b>Wallet Address:</b> <u>Hidden</u>"
+                ),
+                parse_mode="HTML",
+                message_thread_id=pub_thread,
+            )
+    if str(config.get("log_chat_id") or "").strip():
+        log_chat, log_thread = get_admin_log_target(config)
+        if log_chat:
+            await tg.send_message(
+                log_chat,
+                (
+                    "✅ <b>Withdrawal Approved (Web Panel)</b>\n"
+                    f"• User ID: <code>{user_id}</code>\n"
+                    f"• Amount: <b>{format_num(amt)} {coin_name}</b> ({currency}{inr_str})\n"
+                    f"• Request ID: <code>{escape_html(wid)}</code>"
+                ),
+                parse_mode="HTML",
+                message_thread_id=log_thread,
+            )
     return {"ok": True, "withdrawal": _serialize_doc(req)}
 
 

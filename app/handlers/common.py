@@ -450,3 +450,68 @@ async def ensure_commands_synced(
         _synced_commands_cache[settings.bot_token] = payload_hash
         db.update_bot_config({"commands_sync_hash": payload_hash})
     return res
+
+
+def _parse_chat_id_token(raw: str) -> int | str | None:
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if re.fullmatch(r"-?\d+", cleaned):
+        return int(cleaned)
+    return cleaned
+
+
+def resolve_log_target(
+    raw_target: str | int | None,
+    *,
+    default_thread_id: str | int | None = None,
+    fallback_chat_id: int | str | None = None,
+) -> tuple[int | str | None, int | None]:
+    """Parse a log destination supporting Channel, Group, Forum topic, or User PM."""
+    thread_id: int | None = None
+    if default_thread_id is not None and str(default_thread_id).strip():
+        parsed_tid = parse_int_arg(str(default_thread_id))
+        if parsed_tid and parsed_tid > 0:
+            thread_id = parsed_tid
+
+    raw = str(raw_target or "").strip()
+    if raw:
+        # Handle t.me/c/<chat_digits>/<topic_id> forum links
+        tg_forum = re.match(
+            r"^https?://t\.me/c/(\d+)/(\d+)(?:/\d+)?/?$", raw, flags=re.IGNORECASE
+        )
+        if tg_forum:
+            chat_val: int | str = int(f"-100{tg_forum.group(1)}")
+            return chat_val, int(tg_forum.group(2))
+
+        # Handle -1001234567890/42, -1001234567890:42, or -1001234567890#42
+        split_match = re.match(r"^([^/: #]+)[/: #]+(\d+)$", raw)
+        if split_match:
+            base_chat = _parse_chat_id_token(split_match.group(1))
+            if base_chat is not None:
+                return base_chat, int(split_match.group(2))
+
+        chat_val_single = _parse_chat_id_token(raw)
+        if chat_val_single is not None:
+            return chat_val_single, thread_id
+
+    if fallback_chat_id:
+        return fallback_chat_id, thread_id
+    return None, None
+
+
+def get_admin_log_target(
+    config: dict[str, Any],
+    *,
+    fallback_chat_id: int | str | None = None,
+    prefer_private_channel: bool = False,
+) -> tuple[int | str | None, int | None]:
+    """Resolve the destination chat_id and optional forum topic ID for admin/bot logs."""
+    primary = str(config.get("log_chat_id") or "").strip()
+    secondary = str(config.get("private_log_channel") or "").strip()
+    chosen = (secondary or primary) if prefer_private_channel else (primary or secondary)
+    return resolve_log_target(
+        chosen,
+        default_thread_id=config.get("log_topic_id"),
+        fallback_chat_id=fallback_chat_id,
+    )

@@ -22,6 +22,7 @@ from app.handlers.common import (
     BotContext,
     ensure_commands_synced,
     escape_html,
+    get_admin_log_target,
     render_dynamic_text,
 )
 from app.handlers.router import cleanup_due_deletes, process_update
@@ -327,10 +328,13 @@ async def verify_ip_page(
                     ),
                     parse_mode="HTML",
                 )
-                if settings.owner_id and uid != settings.owner_id:
+                log_chat, log_thread = get_admin_log_target(
+                    config, fallback_chat_id=settings.owner_id
+                )
+                if log_chat and str(log_chat) != str(uid):
                     other_id = other.get("telegram_id")
                     await tg.send_message(
-                        settings.owner_id,
+                        log_chat,
                         (
                             "🛡️ <b>Duplicate IP Auto-Block</b>\n"
                             f"• Blocked User: <code>{uid}</code>\n"
@@ -338,6 +342,7 @@ async def verify_ip_page(
                             f"• IP: <code>{escape_html(client_ip)}</code>"
                         ),
                         parse_mode="HTML",
+                        message_thread_id=log_thread,
                     )
 
             return HTMLResponse(

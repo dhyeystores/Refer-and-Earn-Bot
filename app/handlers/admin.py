@@ -10,12 +10,14 @@ from app.handlers.common import (
     format_inr,
     format_num,
     format_user_link,
+    get_admin_log_target,
     get_bot_username,
     parse_float_arg,
     parse_int_arg,
     render_dynamic_text,
     require_admin,
     require_owner,
+    resolve_log_target,
 )
 
 
@@ -664,20 +666,34 @@ async def handle_approve(ctx: BotContext) -> None:
 
     public_log = str(config.get("public_log_channel") or "").strip()
     if public_log:
-        bot_username = await get_bot_username(ctx, config)
-        await ctx.tg.send_message(
-            public_log,
-            (
-                "📤 <b>New Withdrawal Sent</b>\n\n"
-                f"👤 <b>User:</b> {escape_html(req.get('name'))}\n"
-                f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n\n"
-                "💳 <b>Wallet Address:</b> <u>Hidden</u>"
-            ),
-            parse_mode="HTML",
-            reply_markup={
-                "inline_keyboard": [[{"text": "🤖 Bot", "url": f"https://t.me/{bot_username}"}]]
-            },
-        )
+        pub_chat, pub_thread = resolve_log_target(public_log)
+        if pub_chat:
+            bot_username = await get_bot_username(ctx, config)
+            await ctx.tg.send_message(
+                pub_chat,
+                (
+                    "📤 <b>New Withdrawal Sent</b>\n\n"
+                    f"👤 <b>User:</b> {escape_html(req.get('name'))}\n"
+                    f"💰 <b>Amount:</b> {format_num(amt)} {coin_name} ({currency}{inr_str})\n\n"
+                    "💳 <b>Wallet Address:</b> <u>Hidden</u>"
+                ),
+                parse_mode="HTML",
+                reply_markup={
+                    "inline_keyboard": [[{"text": "🤖 Bot", "url": f"https://t.me/{bot_username}"}]]
+                },
+                message_thread_id=pub_thread,
+            )
+
+    if str(config.get("log_chat_id") or "").strip():
+        log_chat, log_thread = get_admin_log_target(config)
+        if log_chat and str(log_chat) != str(ctx.chat_id):
+            await ctx.tg.send_message(
+                log_chat,
+                admin_text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                message_thread_id=log_thread,
+            )
 
 
 async def handle_decline(ctx: BotContext) -> None:

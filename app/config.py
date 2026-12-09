@@ -36,10 +36,6 @@ DEFAULT_VIDEO_LINKS: list[dict[str, object]] = [
     },
 ]
 
-DEFAULT_ERROR_STICKER_ID = (
-    "CAACAgIAAxkBAAMCZnBKHHgDzY6mDNFc2SwTXqlnMj4AAgIBAAJWnb0KTuJsgctA5P81BA"
-)
-
 DEFAULT_WELCOME_MESSAGE = (
     "👋 <b>Hi {first_name}!</b>\n\n"
     "Welcome to <b>{bot_name}</b>.\n\n"
@@ -265,6 +261,8 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "required_channel": "",
     "private_log_channel": "",
     "public_log_channel": "",
+    "log_chat_id": "",
+    "log_topic_id": "",
     "do_log_bonus": False,
     "welcome_message": DEFAULT_WELCOME_MESSAGE,
     "menu_message": "Invite friends using your referral link to earn rewards!",
@@ -275,8 +273,6 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "maintenance_message": "🛠️ Bot is currently under maintenance. Please check back later!",
     "notify_owner_new_user": True,
     "notify_owner_withdrawal": True,
-    "notify_owner_errors": True,
-    "error_sticker_id": DEFAULT_ERROR_STICKER_ID,
     "texts": DEFAULT_COMMAND_TEXTS,
     "faqs": DEFAULT_FAQS,
     "bot_commands": DEFAULT_BOT_COMMANDS,

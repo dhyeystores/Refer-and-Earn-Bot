@@ -8,6 +8,7 @@ from app.handlers.common import (
     BotContext,
     escape_html,
     format_num,
+    get_admin_log_target,
     get_bot_username,
     parse_int_arg,
     render_dynamic_text,
@@ -43,12 +44,15 @@ async def handle_report_prompt(ctx: BotContext, edit: bool = False) -> None:
 async def handle_report_reply(ctx: BotContext) -> None:
     """Forward the user's report message to the owner with a quick reply button."""
     config = ctx.db.get_bot_config()
-    target_chat = str(config.get("private_log_channel") or "").strip() or ctx.settings.owner_id
+    target_chat, target_thread = get_admin_log_target(
+        config, fallback_chat_id=ctx.settings.owner_id, prefer_private_channel=True
+    )
     if target_chat and ctx.message_id:
         await ctx.tg.copy_message(
             chat_id=target_chat,
             from_chat_id=ctx.chat_id,
             message_id=ctx.message_id,
+            message_thread_id=target_thread,
             reply_markup={
                 "inline_keyboard": [
                     [

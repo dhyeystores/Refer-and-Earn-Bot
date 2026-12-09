@@ -335,10 +335,11 @@
             </div>
             <div id="forceSubContainer" style="margin-bottom:16px"></div>
             <div class="form-grid">
-              <div class="field"><label>Private Log Channel (for payouts & support; empty = Owner DM)</label><input type="text" name="private_log_channel" placeholder="-1001234567890 or @channel" /></div>
+              <div class="field"><label>Bot Logs Chat ID (Channel, Group, Forum, or User ID)</label><input type="text" name="log_chat_id" placeholder="-1001234567890, -100.../topic, @channel, or user_id" /></div>
+              <div class="field"><label>Forum Topic / Thread ID (Optional)</label><input type="text" name="log_topic_id" placeholder="e.g. 42 (for Telegram Forum topics)" /></div>
+              <div class="field"><label>Private Log Channel (for payouts & support; empty = Logs Chat / Owner)</label><input type="text" name="private_log_channel" placeholder="-1001234567890 or @channel" /></div>
               <div class="field"><label>Public Log Channel (for approved payout announcements)</label><input type="text" name="public_log_channel" placeholder="@payouts_channel" /></div>
               <div class="field"><label>Referral Share Text</label><input type="text" name="share_text" /></div>
-              <div class="field"><label>Error Sticker File ID</label><input type="text" name="error_sticker_id" /></div>
             </div>
             <div class="field">
               <label>Welcome Message (HTML supported; shown on /start)</label>
@@ -348,9 +349,8 @@
             <div class="form-grid">
               <label class="check-row"><input type="checkbox" name="do_log_bonus" /> Log Bonus Claims to Public Channel</label>
               <label class="check-row"><input type="checkbox" name="maintenance_mode" /> Maintenance Mode (block non-admins)</label>
-              <label class="check-row"><input type="checkbox" name="notify_owner_new_user" /> Notify Owner on New User</label>
-              <label class="check-row"><input type="checkbox" name="notify_owner_withdrawal" /> Notify Owner on Withdrawal</label>
-              <label class="check-row"><input type="checkbox" name="notify_owner_errors" /> Notify Owner on Errors</label>
+              <label class="check-row"><input type="checkbox" name="notify_owner_new_user" /> Log New Users</label>
+              <label class="check-row"><input type="checkbox" name="notify_owner_withdrawal" /> Log Withdrawals</label>
             </div>
           </div>
 

@@ -9,6 +9,7 @@ from app.handlers.common import (
     format_inr,
     format_num,
     format_user_link,
+    get_admin_log_target,
     parse_float_arg,
     render_dynamic_text,
 )
@@ -299,8 +300,12 @@ async def handle_confirm_withdraw(ctx: BotContext) -> None:
     else:
         await ctx.tg.send_message(ctx.chat_id, submitted_txt, parse_mode="HTML")
 
-    target_chat = str(config.get("private_log_channel") or "").strip() or (
-        ctx.settings.owner_id if config.get("notify_owner_withdrawal", True) else 0
+    target_chat, target_thread = get_admin_log_target(
+        config,
+        fallback_chat_id=(
+            ctx.settings.owner_id if config.get("notify_owner_withdrawal", True) else 0
+        ),
+        prefer_private_channel=True,
     )
     if target_chat:
         coin_name = escape_html(config.get("coin_name") or "PTS")
@@ -326,6 +331,7 @@ async def handle_confirm_withdraw(ctx: BotContext) -> None:
             ),
             parse_mode="HTML",
             disable_web_page_preview=True,
+            message_thread_id=target_thread,
             reply_markup={
                 "inline_keyboard": [
                     [

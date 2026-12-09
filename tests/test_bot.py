@@ -1088,6 +1088,84 @@ class ReferBotTests(unittest.TestCase):
         self.assertTrue(cfg["verify_phone_enabled"])
         self.assertFalse(cfg["verify_ip_enabled"])
 
+    def test_no_owner_error_spam_and_flexible_log_chat_targets(self) -> None:
+        from app.handlers import router as router_mod
+
+        # 1) Unhandled exceptions must NOT send duck sticker or "Hey Owner" error messages
+        orig_dispatch = router_mod._dispatch_command
+
+        async def _boom(*_args: Any, **_kwargs: Any) -> bool:
+            raise ConnectionError("Simulated ConnectError")
+
+        router_mod._dispatch_command = _boom
+        try:
+            self.post_update(msg_update(4000, "/start", first_name="ErrUser", username="erruser"))
+        finally:
+            router_mod._dispatch_command = orig_dispatch
+
+        self.assertEqual(len(self.tg.stickers), 0)
+        self.assertFalse(
+            any("Hey Owner" in m["text"] or "Got Error" in m["text"] for m in self.tg.sent_messages)
+        )
+
+        # 2) Forum log target using "-100.../topic" sends new-user, referral, support & withdrawal logs
+        #    with message_thread_id set
+        self._authenticate_dashboard()
+        res = self.client.put(
+            "/api/admin/settings",
+            json={
+                "log_chat_id": "-100777888999/42",
+                "log_topic_id": "",
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+
+        self.tg.sent_messages.clear()
+        self.tg.copied_messages.clear()
+
+        # Referrer 4000 (new) + referred 4001 -> forum gets New User + Referral Credited logs
+        self.post_update(msg_update(4000, "/start", first_name="RefFour", username="reffour"))
+        self.post_update(msg_update(4001, "/start 4000", first_name="RefChild", username="refchild"))
+        forum_msgs = [
+            m
+            for m in self.tg.sent_messages
+            if m.get("chat_id") == -100777888999 and m.get("message_thread_id") == 42
+        ]
+        self.assertTrue(any("New" in m["text"] and "User" in m["text"] for m in forum_msgs))
+        self.assertTrue(any("Referral Credited" in m["text"] for m in forum_msgs))
+
+        # Support copy routes to forum topic too
+        self.post_update(cb_update(4001, "/support", first_name="RefChild", username="refchild"))
+        self.post_update(msg_update(4001, "Need payout help", first_name="RefChild", username="refchild"))
+        self.assertEqual(self.tg.copied_messages[-1]["chat_id"], -100777888999)
+        self.assertEqual(self.tg.copied_messages[-1]["message_thread_id"], 42)
+
+        # 3) Channel / Group / User PM log targets also resolve cleanly
+        self.client.put(
+            "/api/admin/settings",
+            json={"log_chat_id": "https://t.me/c/99887766/77"},
+        )
+        self.post_update(msg_update(4002, "/start", first_name="TopicLink", username="topiclink"))
+        self.assertTrue(
+            any(
+                m.get("chat_id") == -10099887766 and m.get("message_thread_id") == 77
+                for m in self.tg.sent_messages
+            )
+        )
+
+        # User PM target
+        self.client.put(
+            "/api/admin/settings",
+            json={"log_chat_id": "555000", "log_topic_id": ""},
+        )
+        self.post_update(msg_update(4003, "/start", first_name="PmTarget", username="pmtarget"))
+        self.assertTrue(
+            any(
+                m.get("chat_id") == 555000 and m.get("message_thread_id") is None
+                for m in self.tg.sent_messages
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
