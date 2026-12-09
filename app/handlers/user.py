@@ -23,7 +23,7 @@ from app.handlers.common import (
 )
 
 
-async def _finalize_pending_referral_and_notify(
+async def finalize_pending_referral_and_notify(
     ctx: BotContext, config: dict
 ) -> None:
     """Credit the pending referrer once all mandatory channels are joined."""
@@ -170,8 +170,13 @@ async def handle_start(ctx: BotContext, is_new: bool) -> None:
     if not await check_required_channel(ctx, config):
         return
 
+    from app.handlers.verify import run_verification_gate
+
+    if not await run_verification_gate(ctx, config):
+        return
+
     await handle_home_menu(ctx, show_welcome=True)
-    await _finalize_pending_referral_and_notify(ctx, config)
+    await finalize_pending_referral_and_notify(ctx, config)
 
 
 async def handle_joined(ctx: BotContext) -> None:
@@ -199,8 +204,13 @@ async def handle_joined(ctx: BotContext) -> None:
     if ctx.message_id:
         await ctx.tg.delete_message(ctx.chat_id, ctx.message_id)
 
+    from app.handlers.verify import run_verification_gate
+
+    if not await run_verification_gate(ctx, config):
+        return
+
     await handle_home_menu(ctx, show_welcome=True)
-    await _finalize_pending_referral_and_notify(ctx, config)
+    await finalize_pending_referral_and_notify(ctx, config)
 
 
 async def handle_help(ctx: BotContext) -> None:

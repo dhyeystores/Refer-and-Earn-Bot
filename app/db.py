@@ -182,6 +182,12 @@ class BotDatabase:
                 "pending_referrer_id": None,
                 "is_referred": False,
                 "history": [],
+                "captcha_verified": False,
+                "phone_verified": False,
+                "phone_number": None,
+                "ip_verified": False,
+                "verified_ip": None,
+                "verified_country": None,
                 "unlocked_video_index": 0,
                 "video_unlocked": False,
                 "bonus_last_time": None,
@@ -264,6 +270,58 @@ class BotDatabase:
         self.users.update_one(
             {"telegram_id": telegram_id},
             {"$set": {"wallet": wallet, "updated_at": utc_now()}},
+        )
+
+    def mark_captcha_verified(self, telegram_id: int) -> None:
+        """Mark a user as having passed Captcha verification."""
+        self.users.update_one(
+            {"telegram_id": telegram_id},
+            {"$set": {"captcha_verified": True, "updated_at": utc_now()}},
+        )
+
+    def mark_phone_verified(self, telegram_id: int, phone_number: str) -> None:
+        """Mark a user as phone-verified and store their normalized phone number."""
+        self.users.update_one(
+            {"telegram_id": telegram_id},
+            {
+                "$set": {
+                    "phone_verified": True,
+                    "phone_number": phone_number,
+                    "updated_at": utc_now(),
+                }
+            },
+        )
+
+    def find_other_user_by_phone(
+        self, phone_number: str, exclude_user_id: int
+    ) -> dict[str, Any] | None:
+        """Check if another user already verified with the same phone number."""
+        return self.users.find_one(
+            {"phone_number": phone_number, "telegram_id": {"$ne": exclude_user_id}}
+        )
+
+    def mark_ip_verified(
+        self, telegram_id: int, ip_address: str, country: str = ""
+    ) -> None:
+        """Mark a user as IP-verified and store their verified IP and country."""
+        self.users.update_one(
+            {"telegram_id": telegram_id},
+            {
+                "$set": {
+                    "ip_verified": True,
+                    "verified_ip": ip_address,
+                    "verified_country": country or None,
+                    "updated_at": utc_now(),
+                }
+            },
+        )
+
+    def find_other_user_by_ip(
+        self, ip_address: str, exclude_user_id: int
+    ) -> dict[str, Any] | None:
+        """Check if another user already verified from the same IP address."""
+        return self.users.find_one(
+            {"verified_ip": ip_address, "telegram_id": {"$ne": exclude_user_id}}
         )
 
     def add_user_history(self, telegram_id: int, entry: str, max_items: int = 10) -> None:

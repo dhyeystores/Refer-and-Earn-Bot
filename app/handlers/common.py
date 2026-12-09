@@ -30,6 +30,7 @@ class BotContext:
     text: str
     args: str
     reply_to_message: dict[str, Any] | None
+    contact: dict[str, Any] | None
     is_callback: bool
     callback_query_id: str | None
     user_doc: dict[str, Any]

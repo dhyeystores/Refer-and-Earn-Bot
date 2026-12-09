@@ -79,6 +79,13 @@ EDITABLE_CONFIG_KEYS = {
     "faqs",
     "bot_commands",
     "auto_sync_commands",
+    "verify_captcha_enabled",
+    "verify_phone_enabled",
+    "verify_phone_block_duplicates",
+    "verify_phone_allowed_prefixes",
+    "verify_ip_enabled",
+    "verify_ip_block_duplicates",
+    "verify_ip_allowed_countries",
 }
 
 
@@ -451,6 +458,11 @@ async def admin_update_settings(
             "protect_video_content",
             "do_log_bonus",
             "auto_sync_commands",
+            "verify_captcha_enabled",
+            "verify_phone_enabled",
+            "verify_phone_block_duplicates",
+            "verify_ip_enabled",
+            "verify_ip_block_duplicates",
             "maintenance_mode",
             "notify_owner_new_user",
             "notify_owner_withdrawal",
@@ -578,6 +590,30 @@ async def admin_dm_user(
         parse_mode="HTML",
     )
     return {"ok": bool(res.get("ok")), "telegram_response": res}
+
+
+@router.post("/api/admin/users/{user_id}/reset-verify")
+async def admin_reset_user_verification(
+    user_id: int,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Reset captcha, phone, and IP verification flags for a user."""
+    db.users.update_one(
+        {"telegram_id": user_id},
+        {
+            "$set": {
+                "captcha_verified": False,
+                "phone_verified": False,
+                "phone_number": None,
+                "ip_verified": False,
+                "verified_ip": None,
+                "verified_country": None,
+                "updated_at": utc_now(),
+            }
+        },
+    )
+    return {"ok": True}
 
 
 @router.get("/api/admin/withdrawals")
@@ -747,3 +783,27 @@ async def admin_test_bot(
         "✅ Bot test from Web Admin Panel succeeded!",
     )
     return {"ok": bool(res.get("ok")), "telegram_response": res}
+
+
+@router.post("/api/admin/users/{user_id}/reset-verify")
+async def admin_reset_user_verification(
+    user_id: int,
+    _session: dict[str, Any] = Depends(require_dashboard_session),
+    db: BotDatabase = Depends(get_db),
+) -> dict[str, bool]:
+    """Reset captcha, phone, and IP verification flags for a user."""
+    db.users.update_one(
+        {"telegram_id": user_id},
+        {
+            "$set": {
+                "captcha_verified": False,
+                "phone_verified": False,
+                "phone_number": None,
+                "ip_verified": False,
+                "verified_ip": None,
+                "verified_country": None,
+                "updated_at": utc_now(),
+            }
+        },
+    )
+    return {"ok": True}

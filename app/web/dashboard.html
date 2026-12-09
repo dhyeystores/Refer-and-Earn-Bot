@@ -344,6 +344,22 @@
             </div>
           </div>
 
+          <div class="card">
+            <h3>🛡️ Anti-Fake User Verification</h3>
+            <p class="hint">Require any combination of Captcha, Phone sharing, and Web IP check before users can access the bot or trigger referral rewards.</p>
+            <div class="form-grid" style="margin-bottom:14px">
+              <label class="check-row"><input type="checkbox" name="verify_captcha_enabled" /> 1. Enable Captcha Code</label>
+              <label class="check-row"><input type="checkbox" name="verify_phone_enabled" /> 2. Require Share Phone Number</label>
+              <label class="check-row"><input type="checkbox" name="verify_phone_block_duplicates" /> Block Duplicate Phone Numbers</label>
+              <label class="check-row"><input type="checkbox" name="verify_ip_enabled" /> 3. Enable Web IP Check (/verify-ip)</label>
+              <label class="check-row"><input type="checkbox" name="verify_ip_block_duplicates" /> Block Duplicate IP Addresses</label>
+            </div>
+            <div class="form-grid">
+              <div class="field"><label>Allowed Phone Dial Prefixes (comma-separated, e.g. +91, +1; empty = all)</label><input type="text" name="verify_phone_allowed_prefixes" placeholder="+91" /></div>
+              <div class="field"><label>Allowed Countries ISO Codes (comma-separated, e.g. IN, US; empty = all)</label><input type="text" name="verify_ip_allowed_countries" placeholder="IN, US" /></div>
+            </div>
+          </div>
+
           <button class="btn" type="submit">💾 Save All Bot Settings</button>
         </form>
       </section>
@@ -559,6 +575,15 @@
       txt_statistics: "/statistics Public Stats Text",
       txt_banned: "Banned User Block Message",
       txt_cancelled: "/cancel Confirmation Text",
+      txt_verify_captcha: "Verification: Captcha Prompt",
+      txt_verify_captcha_wrong: "Verification: Wrong Captcha Error",
+      txt_verify_phone: "Verification: Share Phone Prompt",
+      txt_verify_phone_invalid: "Verification: Invalid Contact Warning",
+      txt_verify_phone_duplicate: "Verification: Duplicate Phone Block",
+      txt_verify_phone_country: "Verification: Phone Region Block",
+      txt_verify_ip: "Verification: Web IP Prompt",
+      txt_verify_ip_pending: "Verification: IP Not Verified Yet Alert",
+      txt_verify_passed: "Verification: Completed Message",
     };
 
     function showToast(msg) {
@@ -1016,6 +1041,9 @@
           const statusBadges = [
             u.is_admin ? '<span class="badge badge-ok">Admin</span>' : "",
             u.is_banned ? '<span class="badge badge-err">Banned</span>' : '<span class="badge">Active</span>',
+            u.captcha_verified ? '<span class="badge badge-ok">Captcha</span>' : "",
+            u.phone_verified ? `<span class="badge badge-ok">${esc(u.phone_number || "Phone")}</span>` : "",
+            u.ip_verified ? `<span class="badge badge-ok">${esc(u.verified_ip || "IP")}${u.verified_country ? " (" + esc(u.verified_country) + ")" : ""}</span>` : "",
           ].filter(Boolean).join(" ");
           const bal = u.balance ?? 0;
           const locked = u.locked_balance ?? 0;
@@ -1033,6 +1061,7 @@
                   <button class="btn btn-sm btn-ghost" onclick="promptBalance(${u.telegram_id})">± Points</button>
                   <button class="btn btn-sm btn-ghost" onclick="showUserHistory(${u.telegram_id})">History</button>
                   <button class="btn btn-sm btn-ghost" onclick="promptDM(${u.telegram_id})">DM</button>
+                  <button class="btn btn-sm btn-ghost" onclick="resetUserVerify(${u.telegram_id})">Reset Verify</button>
                   <button class="btn btn-sm ${u.is_banned ? 'btn-success' : 'btn-danger'}" onclick="toggleBan(${u.telegram_id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>
                   <button class="btn btn-sm btn-warning" onclick="toggleAdmin(${u.telegram_id}, ${!u.is_admin})">${u.is_admin ? "Demote" : "Admin"}</button>
                 </div>
@@ -1085,6 +1114,16 @@
           body: JSON.stringify({ text: text.trim() }),
         });
         showToast("Message sent!");
+      } catch (err) {
+        showToast("Error: " + err.message);
+      }
+    }
+
+    async function resetUserVerify(uid) {
+      try {
+        await api(`/api/admin/users/${uid}/reset-verify`, { method: "POST" });
+        showToast("Verification reset for user " + uid);
+        await loadUsers();
       } catch (err) {
         showToast("Error: " + err.message);
       }

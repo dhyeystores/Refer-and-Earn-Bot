@@ -195,6 +195,33 @@ DEFAULT_COMMAND_TEXTS: dict[str, str] = {
     # General
     "txt_banned": "⛔ Your account is suspended.",
     "txt_cancelled": "Cancelled.",
+    # Anti-fake verification
+    "txt_verify_captcha": (
+        "🔐 <b>Human Verification</b>\n\n"
+        "Enter this code to continue: <code>{captcha_code}</code>"
+    ),
+    "txt_verify_captcha_wrong": (
+        "❌ Incorrect code. Please enter: <code>{captcha_code}</code>"
+    ),
+    "txt_verify_phone": (
+        "📱 <b>Phone Verification</b>\n\n"
+        "Tap the <b>Share Phone Number</b> button below to verify your account."
+    ),
+    "txt_verify_phone_invalid": (
+        "⚠️ Please tap the <b>Share Phone Number</b> button and share your own contact."
+    ),
+    "txt_verify_phone_duplicate": (
+        "⛔ This phone number is already registered with another account."
+    ),
+    "txt_verify_phone_country": (
+        "⛔ Phone numbers from your region are not eligible."
+    ),
+    "txt_verify_ip": (
+        "🌐 <b>Connection Verification</b>\n\n"
+        "Tap <b>Verify Connection</b> below, then return here and tap <b>✅ Check</b>."
+    ),
+    "txt_verify_ip_pending": "⏳ Verification not completed yet. Tap Verify Connection first.",
+    "txt_verify_passed": "✅ Verification complete!",
 }
 
 DEFAULT_BOT_CONFIG: dict[str, object] = {
@@ -235,6 +262,13 @@ DEFAULT_BOT_CONFIG: dict[str, object] = {
     "faqs": DEFAULT_FAQS,
     "bot_commands": DEFAULT_BOT_COMMANDS,
     "auto_sync_commands": True,
+    "verify_captcha_enabled": False,
+    "verify_phone_enabled": False,
+    "verify_phone_block_duplicates": True,
+    "verify_phone_allowed_prefixes": "",
+    "verify_ip_enabled": False,
+    "verify_ip_block_duplicates": True,
+    "verify_ip_allowed_countries": "",
     "admin_panel_password_hash": "",
     "session_secret": "",
     "total_requests": 0,

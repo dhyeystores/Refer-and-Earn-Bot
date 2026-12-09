@@ -284,6 +284,7 @@ def msg_update(
     username: str | None = "alice",
     message_id: int = 1,
     reply_to_message: dict[str, Any] | None = None,
+    contact: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     msg: dict[str, Any] = {
         "message_id": message_id,
@@ -293,6 +294,8 @@ def msg_update(
     }
     if reply_to_message is not None:
         msg["reply_to_message"] = reply_to_message
+    if contact is not None:
+        msg["contact"] = contact
     return {"update_id": 1, "message": msg}
 
 
@@ -661,6 +664,101 @@ class ReferBotTests(unittest.TestCase):
         self.assertEqual(sync_res.status_code, 200)
         self.assertTrue(sync_res.json()["ok"])
         self.assertEqual(self.tg.my_commands_calls[-1], custom_cmds)
+
+    def test_anti_fake_captcha_phone_and_ip_verification(self) -> None:
+        self._authenticate_dashboard()
+        # Enable all 3 verification methods + prefix/country & duplicate guards
+        cfg_res = self.client.put(
+            "/api/admin/settings",
+            json={
+                "verify_captcha_enabled": True,
+                "verify_phone_enabled": True,
+                "verify_phone_block_duplicates": True,
+                "verify_phone_allowed_prefixes": "+91",
+                "verify_ip_enabled": True,
+                "verify_ip_block_duplicates": True,
+                "verify_ip_allowed_countries": "IN",
+            },
+        )
+        self.assertEqual(cfg_res.status_code, 200)
+        self.db.update_bot_config({"public_base_url": "https://refer-opal.vercel.app"})
+
+        # Register verified referrer 1000
+        self.post_update(msg_update(1000, "/start", first_name="Ref"))
+        self.db.mark_captcha_verified(1000)
+        self.db.mark_phone_verified(1000, "+919999999999")
+        self.db.mark_ip_verified(1000, "10.0.0.1", "IN")
+
+        # New user 1001 starts with referral -> gated by Step 1 (Captcha); referral NOT credited yet
+        self.post_update(msg_update(1001, "/start 1000", first_name="RealUser"))
+        self.assertEqual(self.db.get_user(1000)["referral_count"], 0)
+        self.assertIn("Human Verification", self.tg.sent_messages[-1]["text"])
+
+        # Wrong captcha rejected; refresh captcha works; right code moves to Step 2 (Phone)
+        self.post_update(msg_update(1001, "WRONG1"))
+        self.assertIn("Incorrect code", self.tg.sent_messages[-1]["text"])
+        self.post_update(cb_update(1001, "/newCaptcha"))
+        code = self.db.get_user(1001)["pending_state"]["code"]
+        self.post_update(msg_update(1001, code))
+        self.assertTrue(self.db.get_user(1001)["captcha_verified"])
+        self.assertIn("Phone Verification", self.tg.sent_messages[-1]["text"])
+
+        # Spoofed contact (different user_id), disallowed country, and duplicate phone rejected
+        self.post_update(
+            msg_update(1001, "", contact={"user_id": 9999, "phone_number": "+918888888888"})
+        )
+        self.assertIn("own contact", self.tg.sent_messages[-1]["text"])
+
+        self.post_update(
+            msg_update(1001, "", contact={"user_id": 1001, "phone_number": "+14155550100"})
+        )
+        self.assertIn("not eligible", self.tg.sent_messages[-1]["text"])
+
+        self.post_update(
+            msg_update(1001, "", contact={"user_id": 1001, "phone_number": "+919999999999"})
+        )
+        self.assertIn("already registered", self.tg.sent_messages[-1]["text"])
+
+        # Valid unique +91 phone moves to Step 3 (Web IP Check)
+        self.post_update(
+            msg_update(1001, "", contact={"user_id": 1001, "phone_number": "+918888888888"})
+        )
+        self.assertTrue(self.db.get_user(1001)["phone_verified"])
+        ip_prompt = self.tg.sent_messages[-1]
+        self.assertIn("Connection Verification", ip_prompt["text"])
+        verify_url = ip_prompt["reply_markup"]["inline_keyboard"][0][0]["url"]
+        verify_token = parse_qs(urlparse(verify_url).query)["token"][0]
+
+        # Blocked country (US) & duplicate IP (10.0.0.1) rejected with 403
+        bad_country = self.client.get(
+            f"/verify-ip?token={verify_token}",
+            headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "US"},
+        )
+        self.assertEqual(bad_country.status_code, 403)
+
+        dup_ip = self.client.get(
+            f"/verify-ip?token={verify_token}",
+            headers={"x-forwarded-for": "10.0.0.1", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(dup_ip.status_code, 403)
+
+        # Unique IN IP passes, completes verification, sends menu, and credits referrer 1000
+        ok_ip = self.client.get(
+            f"/verify-ip?token={verify_token}",
+            headers={"x-forwarded-for": "10.0.0.2", "x-vercel-ip-country": "IN"},
+        )
+        self.assertEqual(ok_ip.status_code, 200)
+        self.assertTrue(self.db.get_user(1001)["ip_verified"])
+        self.assertEqual(self.db.get_user(1000)["referral_count"], 1)
+        self.assertEqual(self.db.get_user(1000)["balance"], 5.0)
+
+        # Admin reset-verify clears flags
+        rst = self.client.post("/api/admin/users/1001/reset-verify")
+        self.assertEqual(rst.status_code, 200)
+        u1001 = self.db.get_user(1001)
+        self.assertFalse(u1001["captcha_verified"])
+        self.assertFalse(u1001["phone_verified"])
+        self.assertFalse(u1001["ip_verified"])
 
 
 if __name__ == "__main__":

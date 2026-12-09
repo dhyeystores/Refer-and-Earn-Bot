@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import DEFAULT_COMMAND_TEXTS, Settings
 from app.db import BotDatabase
-from app.handlers import admin, support, user, wallet
+from app.handlers import admin, support, user, verify, wallet
 from app.handlers.common import (
     BotContext,
     check_required_channel,
@@ -118,6 +118,8 @@ async def _dispatch_pending_state(ctx: BotContext, state: dict[str, Any]) -> Non
     state_handlers = {
         "/wallet": lambda: wallet.handle_wallet_reply(ctx),
         "/onWithdraw": lambda: wallet.handle_withdraw_amount_reply(ctx),
+        "/verifyCaptcha": lambda: verify.handle_captcha_reply(ctx, state),
+        "/verifyPhone": lambda: verify.handle_phone_reply(ctx),
         "/report": lambda: support.handle_report_reply(ctx),
         "/reply_2": lambda: support.handle_reply_2(ctx, state),
         "/AddAdmin": lambda: admin.handle_add_admin_reply(ctx),
@@ -148,6 +150,8 @@ async def _dispatch_command(ctx: BotContext, cmd: str, is_new: bool) -> bool:
         "/start": lambda: user.handle_start(ctx, is_new),
         "/homeMenu": lambda: user.handle_home_menu(ctx, edit=is_edit),
         "/joined": lambda: user.handle_joined(ctx),
+        "/newcaptcha": lambda: verify.handle_new_captcha(ctx),
+        "/checkverify": lambda: verify.handle_check_verify(ctx),
         "/help": lambda: user.handle_help(ctx),
         "/referral": lambda: user.handle_referral(ctx, edit=is_edit),
         "/checkReferralList": lambda: user.handle_check_referral_list(ctx),
@@ -214,12 +218,14 @@ async def process_update(
         message_id = cb_msg.get("message_id")
         raw_text = str(callback.get("data") or "")
         reply_to_message = None
+        contact = None
     elif message is not None:
         sender = message.get("from") or {}
         chat_id = (message.get("chat") or {}).get("id")
         message_id = message.get("message_id")
         raw_text = str(message.get("text") or message.get("caption") or "")
         reply_to_message = message.get("reply_to_message")
+        contact = message.get("contact")
     else:
         return
 
@@ -252,6 +258,7 @@ async def process_update(
         text=raw_text,
         args=args,
         reply_to_message=reply_to_message,
+        contact=contact,
         is_callback=is_callback,
         callback_query_id=cq_id,
         user_doc=user_doc,
@@ -262,8 +269,8 @@ async def process_update(
     )
 
     try:
-        # /joined handles its own alert answerCallbackQuery; ack others immediately.
-        if cq_id and cmd != "/joined":
+        # /joined and /checkverify handle their own alert answerCallbackQuery.
+        if cq_id and cmd not in {"/joined", "/checkverify"}:
             await tg.answer_callback_query(cq_id)
 
         is_admin = db.is_user_admin(ctx.user_id)
@@ -303,8 +310,10 @@ async def process_update(
         if not is_callback and pending_state and cmd.startswith("/"):
             db.set_user_state(ctx.user_id, None)
 
-        if cmd and cmd not in {"/start", "/joined"} and not is_admin:
+        if cmd and cmd not in {"/start", "/joined", "/newcaptcha", "/checkverify"} and not is_admin:
             if not await check_required_channel(ctx, config):
+                return
+            if not await verify.run_verification_gate(ctx, config):
                 return
 
         if cmd:

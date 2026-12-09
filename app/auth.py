@@ -110,3 +110,30 @@ def verify_magic_login_token(
     if not isinstance(uid, int) or not db.is_user_admin(uid):
         return None
     return uid
+
+
+def create_ip_verify_token(
+    db: BotDatabase, settings: Settings, user_id: int, chat_id: int, ttl_seconds: int = 900
+) -> str:
+    """Create a short-lived signed token for web IP verification."""
+    payload = {
+        "typ": "ip_verify",
+        "uid": user_id,
+        "cid": chat_id,
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    return _sign_payload(payload, _get_signing_key(db, settings))
+
+
+def verify_ip_verify_token(
+    token: str, db: BotDatabase, settings: Settings
+) -> tuple[int, int] | None:
+    """Verify a web IP verification token and return (user_id, chat_id)."""
+    data = _verify_signed_token(token, _get_signing_key(db, settings))
+    if not data or data.get("typ") != "ip_verify":
+        return None
+    uid = data.get("uid")
+    cid = data.get("cid")
+    if not isinstance(uid, int) or not isinstance(cid, int):
+        return None
+    return uid, cid

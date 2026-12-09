@@ -10,6 +10,10 @@
       "destination": "/api/index.py?__path=/admin"
     },
     {
+      "source": "/verify-ip",
+      "destination": "/api/index.py?__path=/verify-ip"
+    },
+    {
       "source": "/webhook",
       "destination": "/api/index.py?__path=/webhook"
     },

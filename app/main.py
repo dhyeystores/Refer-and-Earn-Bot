@@ -13,11 +13,14 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 
+from app.auth import verify_ip_verify_token
 from app.config import Settings, get_settings
 from app.db import BotDatabase, get_mongo_database
-from app.handlers.common import ensure_commands_synced
+from app.handlers.common import BotContext, ensure_commands_synced, escape_html
 from app.handlers.router import cleanup_due_deletes, process_update
+from app.handlers.verify import complete_verification_flow
 from app.telegram import TelegramClient
 from app.web_admin import get_db, get_tg_client, router as web_admin_router
 
@@ -178,3 +181,136 @@ async def cron_cleanup(
     """Delete any expired auto-delete messages stored in pending_deletes."""
     deleted = await cleanup_due_deletes(db, tg)
     return {"deleted": deleted}
+
+
+def _render_verify_html(title: str, message: str, bot_url: str = "", ok: bool = True) -> str:
+    badge_color = "#10b981" if ok else "#ef4444"
+    btn_html = (
+        f'<a href="{escape_html(bot_url)}" style="display:inline-block;margin-top:18px;'
+        "padding:12px 22px;background:#6366f1;color:#fff;text-decoration:none;"
+        'border-radius:10px;font-weight:600">Return to Telegram</a>'
+        if bot_url
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{escape_html(title)}</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1020;color:#eef2ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;">
+  <div style="max-width:420px;width:100%;background:#121933;border:1px solid #27325c;border-radius:16px;padding:28px;text-align:center;">
+    <div style="width:48px;height:48px;margin:0 auto 14px;border-radius:999px;background:{badge_color}22;color:{badge_color};display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;">{"✓" if ok else "!"}</div>
+    <h1 style="margin:0 0 10px;font-size:20px;">{escape_html(title)}</h1>
+    <p style="margin:0;color:#94a3b8;font-size:14px;line-height:1.5;">{escape_html(message)}</p>
+    {btn_html}
+  </div>
+</body>
+</html>"""
+
+
+def _extract_client_ip(request: Request) -> str:
+    for header in ("x-vercel-proxied-for", "x-real-ip", "x-forwarded-for"):
+        raw = (request.headers.get(header) or "").split(",")[0].strip()
+        if raw:
+            return raw
+    return request.client.host if request.client else "unknown"
+
+
+@app.get("/verify-ip", response_class=HTMLResponse)
+async def verify_ip_page(
+    request: Request,
+    token: str = Query(default=""),
+    settings: Settings = Depends(get_settings),
+    db: BotDatabase = Depends(get_db),
+    tg: TelegramClient = Depends(get_tg_client),
+) -> HTMLResponse:
+    """Verify user's IP address and country via signed Telegram verification link."""
+    parsed = verify_ip_verify_token(token, db, settings)
+    if parsed is None:
+        return HTMLResponse(
+            _render_verify_html(
+                "Invalid or Expired Link",
+                "Please return to the Telegram bot and run /start for a new verification link.",
+                ok=False,
+            ),
+            status_code=400,
+        )
+
+    uid, chat_id = parsed
+    user_doc = db.get_user(uid)
+    if not user_doc:
+        return HTMLResponse(
+            _render_verify_html("User Not Found", "Please run /start in the bot first.", ok=False),
+            status_code=404,
+        )
+
+    config = db.get_bot_config()
+    bot_username = str(config.get("bot_username") or "").strip().lstrip("@")
+    bot_url = f"https://t.me/{bot_username}" if bot_username else ""
+
+    client_ip = _extract_client_ip(request)
+    country = (request.headers.get("x-vercel-ip-country") or "").strip().upper()
+
+    allowed_countries_raw = str(config.get("verify_ip_allowed_countries") or "").strip()
+    if allowed_countries_raw:
+        allowed_set = {
+            c.strip().upper() for c in allowed_countries_raw.split(",") if c.strip()
+        }
+        if allowed_set and country not in allowed_set:
+            return HTMLResponse(
+                _render_verify_html(
+                    "Region Not Eligible",
+                    "Verification is restricted to specific regions.",
+                    bot_url=bot_url,
+                    ok=False,
+                ),
+                status_code=403,
+            )
+
+    if config.get("verify_ip_block_duplicates", True):
+        other = db.find_other_user_by_ip(client_ip, uid)
+        if other:
+            return HTMLResponse(
+                _render_verify_html(
+                    "Duplicate Connection Detected",
+                    "Another account has already verified from this IP address.",
+                    bot_url=bot_url,
+                    ok=False,
+                ),
+                status_code=403,
+            )
+
+    already_ip_verified = bool(user_doc.get("ip_verified"))
+    db.mark_ip_verified(uid, client_ip, country)
+    if not already_ip_verified:
+        ctx = BotContext(
+            chat_id=chat_id,
+            user_id=uid,
+            first_name=str(user_doc.get("first_name") or "User"),
+            last_name=user_doc.get("last_name"),
+            username=user_doc.get("username"),
+            message_id=None,
+            text="",
+            args="",
+            reply_to_message=None,
+            contact=None,
+            is_callback=False,
+            callback_query_id=None,
+            user_doc=db.get_user(uid) or user_doc,
+            db=db,
+            tg=tg,
+            settings=settings,
+            public_base_url=_extract_base_url(request),
+        )
+        await complete_verification_flow(ctx)
+
+    return HTMLResponse(
+        _render_verify_html(
+            "Connection Verified",
+            "You can now return to Telegram to continue.",
+            bot_url=bot_url,
+            ok=True,
+        )
+    )
